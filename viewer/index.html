@@ -1,0 +1,593 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Ants War replay viewer</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #14161a; color: #d8dce2; font: 13px/1.35 system-ui, sans-serif; }
+  #app { display: flex; height: 100%; }
+  #main { flex: 1 1 auto; display: flex; flex-direction: column; min-width: 0; padding: 8px; gap: 6px; }
+  #stagewrap { flex: 1 1 auto; min-height: 0; position: relative; }
+  #stage { position: absolute; inset: 0; width: 100%; height: 100%; background: #0c0d10; border: 1px solid #2a2e36; cursor: crosshair; }
+  #controls { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  #controls button, #controls select, #controls label.btn { background: #252a33; color: #d8dce2; border: 1px solid #3a404c; border-radius: 3px; padding: 3px 9px; font: inherit; cursor: pointer; }
+  #controls button:hover, #controls label.btn:hover { background: #2f3541; }
+  #scrub { flex: 1 1 200px; min-width: 120px; }
+  #tickinfo { font-variant-numeric: tabular-nums; min-width: 130px; text-align: right; }
+  #side { flex: 0 0 410px; overflow-y: auto; border-left: 1px solid #2a2e36; padding: 8px 10px; background: #181b20; }
+  h3 { margin: 10px 0 4px; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: #8b93a1; }
+  h3:first-child { margin-top: 0; }
+  .mono { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; }
+  table { border-collapse: collapse; width: 100%; }
+  td, th { text-align: left; padding: 1px 4px; vertical-align: top; }
+  td.k { color: #8b93a1; white-space: nowrap; width: 1%; }
+  .sw { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
+  .wrap { word-break: break-all; }
+  canvas.chart { width: 100%; height: 70px; display: block; background: #0f1114; border: 1px solid #2a2e36; cursor: pointer; }
+  .chartlabel { font-size: 11px; color: #8b93a1; margin-top: 4px; }
+  #log { max-height: 260px; overflow-y: auto; background: #0f1114; border: 1px solid #2a2e36; padding: 3px 5px; }
+  #log div { white-space: pre-wrap; word-break: break-all; }
+  #filters label { margin-right: 8px; white-space: nowrap; font-size: 12px; }
+  #err { color: #ff8080; white-space: pre-wrap; }
+  #status { color: #8b93a1; }
+  .ev-death, .ev-watchdog_death, .ev-violation { color: #ff8a80; }
+  .ev-bite, .ev-bite_egg, .ev-egg_destroyed { color: #ffb74d; }
+  .ev-hatch, .ev-lay { color: #9ccc65; }
+  .ev-shout { color: #80d8ff; }
+  .ev-mark { color: #b39ddb; }
+  .ev-eat, .ev-feed { color: #c5e1a5; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="main">
+    <div id="controls">
+      <label class="btn">Open replay<input id="file" type="file" accept=".jsonl,.json,.txt,*/*" hidden></label>
+      <button id="play" title="space">Play</button>
+      <button id="stepb" title="left arrow">&lt;</button>
+      <button id="stepf" title="right arrow">&gt;</button>
+      <select id="speed" title="ticks per second"></select>
+      <input id="scrub" type="range" min="0" max="0" value="0">
+      <span id="tickinfo" class="mono">no replay</span>
+    </div>
+    <div id="stagewrap"><canvas id="stage"></canvas></div>
+    <div id="status">Open a replay file (JSON Lines), drop one on the page, or use ?replay=&lt;url&gt;.</div>
+  </div>
+  <div id="side">
+    <div id="err"></div>
+    <h3>Header</h3>
+    <div id="header" class="mono">-</div>
+    <h3>Result</h3>
+    <div id="result" class="mono">-</div>
+    <h3>Per-colony stats</h3>
+    <div id="charts"></div>
+    <h3>Selection</h3>
+    <div id="sel" class="mono">Click an ant, egg or food patch.</div>
+    <h3>Events this tick</h3>
+    <div id="filters"></div>
+    <div id="log" class="mono"></div>
+  </div>
+</div>
+<script>
+"use strict";
+(function () {
+  var MAP_MIN = -32768, MAP_SPAN = 65536, ONE = 4096;
+  var PALETTE = ["#4fc3f7", "#ff7043", "#9ccc65", "#ffd54f", "#ba68c8", "#4db6ac", "#f06292", "#a1887f"];
+  var PHER_START = 255;
+  var SPEEDS = [1, 5, 15, 30, 60, 120, 300, 600, 1500];
+
+  function $(id) { return document.getElementById(id); }
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
+  function colourOf(ci) { return ci >= 1 ? PALETTE[(ci - 1) % PALETTE.length] : "#888"; }
+
+  // ---------------------------------------------------------------- parsing
+  // Parses the whole text once. Returns { header, ticks[], result, colonies, series, marks, index }.
+  function parseReplay(text) {
+    var header = null, result = null, ticks = [], errors = [];
+    var pos = 0, n = text.length, lineNo = 0;
+    while (pos < n) {
+      var e = text.indexOf("\n", pos);
+      if (e < 0) e = n;
+      var s = text.substring(pos, e);
+      pos = e + 1;
+      lineNo++;
+      if (s.length === 0 || s === "\r") continue;
+      var o;
+      try { o = JSON.parse(s); } catch (err) { errors.push("line " + lineNo + ": " + err.message); continue; }
+      if (o.t !== undefined && o.ants) ticks.push(o);
+      else if (o.result) result = o.result;
+      else if (o.colonies && !header) header = o;
+    }
+    if (!header) header = { rules: "?", seed: "?", colonies: [] };
+    var ncol = header.colonies.length;
+    var tidToCol = {};
+    header.colonies.forEach(function (c, i) { tidToCol[c.type_id] = i + 1; });
+
+    // Series per colony (index 1..ncol): ants alive, calories held in crops, acquired (cumulative), spawned (cumulative).
+    var T = ticks.length;
+    var names = ["alive", "held", "acquired", "spawned"];
+    var series = {};
+    names.forEach(function (nm) {
+      series[nm] = [];
+      for (var c = 0; c <= ncol; c++) series[nm].push(new Float64Array(T));
+    });
+    var cumAcq = new Array(ncol + 1).fill(0), cumSp = new Array(ncol + 1).fill(0);
+    var marks = []; // { t, x, y, v, c } in tick order
+    var maxAnts = 0;
+    for (var i = 0; i < T; i++) {
+      var t = ticks[i];
+      var held = new Array(ncol + 1).fill(0), alive = new Array(ncol + 1).fill(0);
+      var byId = new Map();
+      for (var k = 0; k < t.ants.length; k++) {
+        var a = t.ants[k];
+        byId.set(a[0], a);
+        if (a[8]) { var ci = a[1]; if (ci >= 0 && ci <= ncol) { held[ci] += a[6]; alive[ci]++; } }
+      }
+      if (t.ants.length > maxAnts) maxAnts = t.ants.length;
+      var stats = t.stats || [];
+      for (var q = 0; q < stats.length; q++) {
+        var ci2 = tidToCol[stats[q][0]];
+        if (ci2) { cumAcq[ci2] += stats[q][2]; cumSp[ci2] += stats[q][3]; }
+      }
+      for (var c2 = 1; c2 <= ncol; c2++) {
+        series.alive[c2][i] = alive[c2];
+        series.held[c2][i] = held[c2];
+        series.acquired[c2][i] = cumAcq[c2];
+        series.spawned[c2][i] = cumSp[c2];
+      }
+      var ev = t.ev || [];
+      for (var m = 0; m < ev.length; m++) {
+        if (ev[m][0] === "mark") {
+          var ma = byId.get(ev[m][1]);
+          if (ma) marks.push({ t: t.t, x: ma[3], y: ma[4], v: ev[m][2], c: ma[1] });
+        }
+      }
+    }
+    return { header: header, ticks: ticks, result: result, ncol: ncol, tidToCol: tidToCol,
+             series: series, marks: marks, errors: errors, maxAnts: maxAnts };
+  }
+
+  function hexToAscii(h) {
+    var out = "";
+    for (var i = 0; i + 1 < h.length; i += 2) {
+      var b = parseInt(h.substr(i, 2), 16);
+      out += (b >= 32 && b < 127) ? String.fromCharCode(b) : ".";
+    }
+    return out;
+  }
+  function spacedHex(h) { return h.replace(/(..)(?=.)/g, "$1 "); }
+  function fx(v) { return (v / ONE).toFixed(3); }
+
+  // Exposed for the node test.
+  var api = { parseReplay: parseReplay, hexToAscii: hexToAscii };
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+  if (typeof document === "undefined" || !document.getElementById("stage")) return;
+
+  // ---------------------------------------------------------------- state
+  var R = null;            // parsed replay
+  var cur = 0;             // current tick index
+  var playing = false, speed = 60, acc = 0, lastTs = 0;
+  var selected = null;     // { kind: 'ant'|'egg'|'food', id }
+  var dirty = true;
+  var hidden = {};         // event kinds hidden in the log
+  var chartCache = [];     // { canvas, img, nm }
+  var view = { x0: 0, y0: 0, s: 1 };
+
+  var stage = $("stage"), ctx = stage.getContext("2d");
+  var scrub = $("scrub");
+
+  SPEEDS.forEach(function (s) {
+    var o = document.createElement("option");
+    o.value = s; o.textContent = s + " t/s"; if (s === speed) o.selected = true;
+    $("speed").appendChild(o);
+  });
+  $("speed").onchange = function () { speed = +this.value; };
+
+  function setError(msg) { $("err").textContent = msg || ""; }
+  function setStatus(msg) { $("status").textContent = msg; }
+
+  // ---------------------------------------------------------------- loading
+  function load(text, label) {
+    setError("");
+    var t0 = performance.now();
+    var parsed;
+    try { parsed = parseReplay(text); } catch (e) { setError("Parse failed: " + e.message); return; }
+    if (!parsed.ticks.length) { setError("No tick lines found in " + label); return; }
+    R = parsed; cur = 0; playing = false; selected = null; $("play").textContent = "Play";
+    scrub.max = R.ticks.length - 1; scrub.value = 0;
+    if (R.errors.length) setError("Skipped " + R.errors.length + " bad lines, first: " + R.errors[0]);
+    buildHeader(); buildCharts(); buildFilters();
+    setStatus(label + ": " + R.ticks.length + " ticks parsed in " + Math.round(performance.now() - t0) + " ms, "
+      + R.marks.length + " pheromone marks reconstructed from mark events.");
+    var t0q = parseInt(new URLSearchParams(location.search).get("tick"), 10);
+    if (t0q > 0) cur = Math.min(R.ticks.length - 1, t0q - 1);
+    dirty = true; refreshPanels();
+  }
+
+  function colName(ci) {
+    var c = R && R.header.colonies[ci - 1];
+    return c ? c.name : (ci === 0 ? "none" : "colony " + ci);
+  }
+  function tidHex(v) { return "0x" + (v >>> 0).toString(16).padStart(8, "0"); }
+
+  function buildHeader() {
+    var h = R.header, html = "<table>";
+    html += "<tr><td class=k>rules</td><td>" + esc(h.rules) + "</td></tr>";
+    html += "<tr><td class=k>seed</td><td class=wrap>" + esc(h.seed) + "</td></tr>";
+    html += "<tr><td class=k>ticks</td><td>" + R.ticks.length + " (max ants in one tick: " + R.maxAnts + ")</td></tr>";
+    h.colonies.forEach(function (c, i) {
+      html += "<tr><td class=k><span class=sw style='background:" + colourOf(i + 1) + "'></span>#" + (i + 1) + "</td><td>"
+        + "<b>" + esc(c.name) + "</b><br>type-ID " + c.type_id + " (" + tidHex(c.type_id) + ")<br>"
+        + "<span class=wrap>sha256 " + esc(c.sha256 || "-") + "</span></td></tr>";
+    });
+    $("header").innerHTML = html + "</table>";
+    var r = R.result;
+    if (!r) $("result").textContent = "no result line (replay truncated?)";
+    else {
+      var who = r.outcome === "win" ? colName(r.colony) : "-";
+      $("result").innerHTML = "outcome: <b>" + esc(r.outcome) + "</b>" + (r.reason ? " (" + esc(r.reason) + ")" : "")
+        + "<br>winner: " + esc(who) + (r.type_id ? " type-ID " + r.type_id : "") + "<br>at tick " + r.tick;
+    }
+  }
+
+  var CHARTS = [
+    ["alive", "ants alive"],
+    ["held", "calories held in ant crops (sum, includes the Queen store)"],
+    ["acquired", "calories eaten (cumulative, from stats)"],
+    ["spawned", "ants spawned (cumulative, from stats)"]
+  ];
+
+  function buildCharts() {
+    var host = $("charts"); host.innerHTML = ""; chartCache = [];
+    CHARTS.forEach(function (ch) {
+      var lab = document.createElement("div"); lab.className = "chartlabel"; lab.textContent = ch[1];
+      var cv = document.createElement("canvas"); cv.className = "chart";
+      host.appendChild(lab); host.appendChild(cv);
+      var entry = { canvas: cv, nm: ch[0], base: null, w: 0, h: 0 };
+      chartCache.push(entry);
+      cv.addEventListener("mousedown", function (ev) { seekChart(entry, ev); });
+      cv.addEventListener("mousemove", function (ev) { if (ev.buttons & 1) seekChart(entry, ev); });
+    });
+    var leg = document.createElement("div"); leg.className = "chartlabel";
+    leg.innerHTML = R.header.colonies.map(function (c, i) {
+      return "<span class=sw style='background:" + colourOf(i + 1) + "'></span>" + esc(c.name);
+    }).join("&nbsp; ");
+    host.appendChild(leg);
+    drawCharts(true);
+  }
+
+  function seekChart(entry, ev) {
+    if (!R) return;
+    var r = entry.canvas.getBoundingClientRect();
+    var f = Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width));
+    setTick(Math.round(f * (R.ticks.length - 1)));
+  }
+
+  // Static chart bodies are rendered once per size into cache canvases; each frame only blits and draws the cursor.
+  function drawCharts(rebuild) {
+    if (!R) return;
+    var T = R.ticks.length;
+    chartCache.forEach(function (e) {
+      var cv = e.canvas;
+      var w = Math.max(50, Math.round(cv.clientWidth * (window.devicePixelRatio || 1)));
+      var h = Math.round(70 * (window.devicePixelRatio || 1));
+      if (rebuild || !e.base || e.w !== w || e.h !== h) {
+        cv.width = w; cv.height = h; e.w = w; e.h = h;
+        var off = document.createElement("canvas"); off.width = w; off.height = h;
+        var g = off.getContext("2d");
+        var ymax = 1, c, i;
+        for (c = 1; c <= R.ncol; c++) { var arr = R.series[e.nm][c]; for (i = 0; i < T; i++) if (arr[i] > ymax) ymax = arr[i]; }
+        for (c = 1; c <= R.ncol; c++) {
+          var a = R.series[e.nm][c];
+          g.strokeStyle = colourOf(c); g.lineWidth = 1.3; g.beginPath();
+          // one min/max pair per pixel column, so a long replay stays cheap and spikes stay visible
+          for (var px = 0; px < w; px++) {
+            var i0 = Math.floor(px * T / w), i1 = Math.max(i0 + 1, Math.floor((px + 1) * T / w));
+            var lo = Infinity, hi = -Infinity;
+            for (i = i0; i < i1 && i < T; i++) { if (a[i] < lo) lo = a[i]; if (a[i] > hi) hi = a[i]; }
+            var yl = h - 3 - (lo / ymax) * (h - 8), yh = h - 3 - (hi / ymax) * (h - 8);
+            if (px === 0) g.moveTo(px, yl); else g.lineTo(px, yl);
+            if (yh !== yl) g.lineTo(px, yh);
+          }
+          g.stroke();
+        }
+        g.fillStyle = "#8b93a1"; g.font = (10 * (window.devicePixelRatio || 1)) + "px sans-serif";
+        g.fillText("max " + Math.round(ymax), 4, 11 * (window.devicePixelRatio || 1));
+        e.base = off;
+      }
+      var cx = cv.getContext("2d");
+      cx.drawImage(e.base, 0, 0);
+      var x = T > 1 ? cur / (T - 1) * e.w : 0;
+      cx.strokeStyle = "#ffffff"; cx.lineWidth = 1; cx.beginPath(); cx.moveTo(x + .5, 0); cx.lineTo(x + .5, e.h); cx.stroke();
+    });
+  }
+
+  var KINDS = ["death", "bite", "bite_egg", "egg_destroyed", "eat", "feed", "lay", "hatch", "shout", "mark",
+               "violation", "watchdog", "watchdog_death"];
+  function buildFilters() {
+    var kinds = {};
+    KINDS.forEach(function (k) { kinds[k] = 1; });
+    for (var i = 0; i < R.ticks.length; i += Math.max(1, Math.floor(R.ticks.length / 500))) {
+      (R.ticks[i].ev || []).forEach(function (e) { kinds[e[0]] = 1; });
+    }
+    hidden = {}; hidden.mark = true;
+    var host = $("filters"); host.innerHTML = "";
+    Object.keys(kinds).forEach(function (k) {
+      var l = document.createElement("label");
+      var cb = document.createElement("input"); cb.type = "checkbox"; cb.checked = !hidden[k];
+      cb.onchange = function () { hidden[k] = !cb.checked; refreshPanels(); };
+      l.appendChild(cb); l.appendChild(document.createTextNode(" " + k));
+      host.appendChild(l);
+    });
+  }
+
+  // ---------------------------------------------------------------- tick access
+  function setTick(i) {
+    if (!R) return;
+    i = Math.max(0, Math.min(R.ticks.length - 1, i | 0));
+    if (i === cur) return;
+    cur = i; dirty = true;
+  }
+
+  function antsById(t) {
+    if (t._byId) return t._byId;
+    var m = new Map();
+    for (var i = 0; i < t.ants.length; i++) m.set(t.ants[i][0], t.ants[i]);
+    // only keep the index for the tick being looked at, to avoid holding 20000 maps
+    if (R._lastIdx && R._lastIdx !== t) R._lastIdx._byId = null;
+    R._lastIdx = t; t._byId = m;
+    return m;
+  }
+
+  // ---------------------------------------------------------------- drawing
+  function resize() {
+    var r = $("stagewrap").getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+    stage.width = Math.max(10, Math.round(r.width * dpr)); stage.height = Math.max(10, Math.round(r.height * dpr));
+    var side = Math.min(stage.width, stage.height) - 20 * dpr;
+    view.s = side / MAP_SPAN;
+    view.x0 = (stage.width - side) / 2; view.y0 = (stage.height - side) / 2;
+    dirty = true;
+  }
+  function sx(x) { return view.x0 + (x - MAP_MIN) * view.s; }
+  function sy(y) { return view.y0 + (y - MAP_MIN) * view.s; }
+
+  function render() {
+    var dpr = window.devicePixelRatio || 1;
+    ctx.fillStyle = "#0c0d10"; ctx.fillRect(0, 0, stage.width, stage.height);
+    var side = MAP_SPAN * view.s;
+    // grid every 1.0
+    ctx.lineWidth = 1; ctx.strokeStyle = "#1a1e25"; ctx.beginPath();
+    for (var g = -8; g <= 8; g++) {
+      var p = view.x0 + (g + 8) * ONE * view.s, q = view.y0 + (g + 8) * ONE * view.s;
+      ctx.moveTo(p, view.y0); ctx.lineTo(p, view.y0 + side);
+      ctx.moveTo(view.x0, q); ctx.lineTo(view.x0 + side, q);
+    }
+    ctx.stroke();
+    ctx.strokeStyle = "#2c323c"; ctx.beginPath();
+    ctx.moveTo(sx(0), view.y0); ctx.lineTo(sx(0), view.y0 + side); ctx.moveTo(view.x0, sy(0)); ctx.lineTo(view.x0 + side, sy(0));
+    ctx.stroke();
+    ctx.strokeStyle = "#4a5160"; ctx.strokeRect(view.x0, view.y0, side, side);
+    ctx.fillStyle = "#5b6372"; ctx.font = (10 * dpr) + "px sans-serif";
+    ctx.fillText("-8", view.x0 + 2, view.y0 + 11 * dpr); ctx.fillText("+8", view.x0 + side - 18 * dpr, view.y0 + side - 4 * dpr);
+    if (!R) return;
+    var t = R.ticks[cur];
+
+    // pheromones: reconstructed from mark events (placed at the marker's position, strength 255 less one per tick)
+    var mk = R.marks, lo = 0, hi = mk.length;
+    while (lo < hi) { var mid = (lo + hi) >> 1; if (mk[mid].t <= t.t - PHER_START) lo = mid + 1; else hi = mid; }
+    for (var i = lo; i < mk.length && mk[i].t <= t.t; i++) {
+      var m = mk[i], st = PHER_START - (t.t - m.t);
+      if (st <= 0) continue;
+      ctx.globalAlpha = 0.08 + 0.45 * st / PHER_START;
+      ctx.fillStyle = colourOf(m.c);
+      var r = 2.2 * dpr;
+      ctx.fillRect(sx(m.x) - r, sy(m.y) - r, 2 * r, 2 * r);
+    }
+    if (t.pher) { // optional native pheromone list: [x, y, value, strength]
+      ctx.fillStyle = "#b39ddb";
+      for (var pi = 0; pi < t.pher.length; pi++) {
+        var ph = t.pher[pi]; ctx.globalAlpha = 0.1 + 0.5 * ((ph[3] || 0) / PHER_START);
+        ctx.fillRect(sx(ph[0]) - 2 * dpr, sy(ph[1]) - 2 * dpr, 4 * dpr, 4 * dpr);
+      }
+    }
+    ctx.globalAlpha = 1;
+
+    // food, sized by calories (area proportional)
+    for (var f = 0; f < t.food.length; f++) {
+      var fd = t.food[f], rad = (2 + Math.sqrt(fd[3]) * 0.22) * dpr;
+      ctx.fillStyle = "rgba(102,187,106,0.35)"; ctx.strokeStyle = "#66bb6a";
+      ctx.beginPath(); ctx.arc(sx(fd[1]), sy(fd[2]), rad, 0, 6.2832); ctx.fill(); ctx.stroke();
+    }
+    // eggs
+    for (var e = 0; e < t.eggs.length; e++) {
+      var eg = t.eggs[e], ex = sx(eg[2]), ey = sy(eg[3]), er = 3.2 * dpr;
+      ctx.strokeStyle = colourOf(eg[1]); ctx.fillStyle = "#0c0d10"; ctx.lineWidth = 1.5 * dpr;
+      ctx.beginPath(); ctx.ellipse(ex, ey, er * .8, er, 0, 0, 6.2832); ctx.fill(); ctx.stroke();
+    }
+    ctx.lineWidth = 1;
+    // ants: workers first, queens on top
+    for (var pass = 0; pass < 2; pass++) {
+      for (var a = 0; a < t.ants.length; a++) {
+        var an = t.ants[a];
+        if (!an[8]) continue;
+        var q = an[7] >= 4;
+        if ((pass === 1) !== q) continue;
+        var rr = (q ? 7 : 3) * dpr;
+        ctx.fillStyle = colourOf(an[1]);
+        ctx.beginPath(); ctx.arc(sx(an[3]), sy(an[4]), rr, 0, 6.2832); ctx.fill();
+        if (q) { ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.5 * dpr; ctx.stroke(); ctx.lineWidth = 1; }
+      }
+    }
+    // shouts this tick: ring around the shouter
+    var by = null, evs = t.ev || [];
+    for (var v = 0; v < evs.length; v++) {
+      if (evs[v][0] !== "shout" && evs[v][0] !== "death") continue;
+      by = by || antsById(t);
+      var who = by.get(evs[v][1]);
+      if (evs[v][0] === "shout" && who) {
+        ctx.strokeStyle = "rgba(128,216,255,0.6)"; ctx.beginPath(); ctx.arc(sx(who[3]), sy(who[4]), 9 * dpr, 0, 6.2832); ctx.stroke();
+      } else if (evs[v][0] === "death") {
+        var dx = sx(evs[v][2]), dy = sy(evs[v][3]), d = 5 * dpr;
+        ctx.strokeStyle = "#ff5252"; ctx.beginPath(); ctx.moveTo(dx - d, dy - d); ctx.lineTo(dx + d, dy + d); ctx.moveTo(dx + d, dy - d); ctx.lineTo(dx - d, dy + d); ctx.stroke();
+      }
+    }
+    // selection
+    var sp = selPos(t);
+    if (sp) {
+      ctx.strokeStyle = "#ffeb3b"; ctx.lineWidth = 2 * dpr;
+      ctx.beginPath(); ctx.arc(sx(sp[0]), sy(sp[1]), 12 * dpr, 0, 6.2832); ctx.stroke(); ctx.lineWidth = 1;
+    }
+  }
+
+  function selRow(t) {
+    if (!selected) return null;
+    var arr = selected.kind === "ant" ? t.ants : selected.kind === "egg" ? t.eggs : t.food;
+    for (var i = 0; i < arr.length; i++) if (arr[i][0] === selected.id) return arr[i];
+    return null;
+  }
+  function selPos(t) {
+    var r = selRow(t);
+    if (!r) return null;
+    return selected.kind === "ant" ? [r[3], r[4]] : selected.kind === "egg" ? [r[2], r[3]] : [r[1], r[2]];
+  }
+
+  // ---------------------------------------------------------------- panels
+  function refreshPanels() {
+    if (!R) return;
+    var t = R.ticks[cur];
+    scrub.value = cur;
+    $("tickinfo").textContent = "tick " + t.t + " / " + R.ticks[R.ticks.length - 1].t;
+    // event log
+    var evs = t.ev || [], by = antsById(t), out = [], shown = 0, hid = 0;
+    function who(id) { var a = by.get(id); return a ? "<span class=sw style='background:" + colourOf(a[1]) + "'></span>ant " + id : "ant " + id; }
+    for (var i = 0; i < evs.length; i++) {
+      var e = evs[i], k = e[0];
+      if (hidden[k]) { hid++; continue; }
+      var txt;
+      switch (k) {
+        case "bite": txt = who(e[1]) + " bites ant " + e[2] + " for " + e[3]; break;
+        case "bite_egg": txt = who(e[1]) + " bites egg " + e[2]; break;
+        case "egg_destroyed": txt = "egg " + e[1] + " destroyed"; break;
+        case "death": txt = who(e[1]) + " dies at (" + fx(e[2]) + ", " + fx(e[3]) + ")"; break;
+        case "eat": txt = who(e[1]) + " eats " + e[3] + " from food " + e[2]; break;
+        case "feed": txt = who(e[1]) + " feeds ant " + e[2] + ": sent " + e[3] + ", received " + e[4]; break;
+        case "lay": txt = who(e[1]) + " lays egg " + e[2] + " (cost " + e[3] + ")"; break;
+        case "hatch": txt = "egg " + e[1] + " hatches into ant " + e[2]; break;
+        case "mark": txt = who(e[1]) + " marks " + e[2] + " (0x" + (e[2] >>> 0).toString(16) + ")"; break;
+        case "shout": txt = who(e[1]) + " shouts " + e[2] + "B: <b>" + esc(spacedHex(e[3])) + "</b>  \"" + esc(hexToAscii(e[3])) + "\""; break;
+        default: txt = esc(JSON.stringify(e));
+      }
+      out.push("<div class='ev-" + k + "'>" + txt + "</div>");
+      if (++shown >= 400) { out.push("<div>... " + (evs.length - i - 1) + " more</div>"); break; }
+    }
+    if (!out.length) out.push("<div style='color:#6b7380'>" + (evs.length ? "all " + evs.length + " events hidden by filters" : "no events") + "</div>");
+    else if (hid) out.push("<div style='color:#6b7380'>" + hid + " hidden by filters</div>");
+    $("log").innerHTML = out.join("");
+    showSelection(t);
+    drawCharts(false);
+  }
+
+  function showSelection(t) {
+    var r = selRow(t), el = $("sel");
+    if (!selected) return;
+    if (!r) { el.textContent = selected.kind + " " + selected.id + " does not exist at this tick"; return; }
+    var rows;
+    if (selected.kind === "ant") {
+      rows = [["id", r[0]], ["colony", "#" + r[1] + " " + colName(r[1])], ["type-ID", r[2] + " (" + tidHex(r[2]) + ")"],
+        ["x", r[3] + " (" + fx(r[3]) + ")"], ["y", r[4] + " (" + fx(r[4]) + ")"], ["hp", r[5]], ["crop", r[6]],
+        ["level", r[7] + (r[7] >= 4 ? " (Queen)" : "")], ["alive", r[8] ? "yes" : "no"]];
+    } else if (selected.kind === "egg") {
+      rows = [["id", r[0]], ["colony", "#" + r[1] + " " + colName(r[1])], ["x", r[2] + " (" + fx(r[2]) + ")"],
+        ["y", r[3] + " (" + fx(r[3]) + ")"], ["hatch", r[4]], ["cost", r[5]]];
+    } else {
+      rows = [["id", r[0]], ["x", r[1] + " (" + fx(r[1]) + ")"], ["y", r[2] + " (" + fx(r[2]) + ")"], ["calories", r[3]]];
+    }
+    el.innerHTML = "<b>" + selected.kind + "</b><table>" + rows.map(function (x) { return "<tr><td class=k>" + x[0] + "</td><td>" + esc(x[1]) + "</td></tr>"; }).join("") + "</table>";
+  }
+
+  // ---------------------------------------------------------------- interaction
+  stage.addEventListener("mousedown", function (ev) {
+    if (!R) return;
+    var r = stage.getBoundingClientRect(), dpr = stage.width / r.width;
+    var mx = (ev.clientX - r.left) * dpr, my = (ev.clientY - r.top) * dpr;
+    var t = R.ticks[cur], best = null, bd = (14 * dpr) * (14 * dpr), i, d;
+    function test(kind, row, x, y, bias) {
+      var dx = sx(x) - mx, dy = sy(y) - my;
+      d = dx * dx + dy * dy - bias;
+      if (d < bd) { bd = d; best = { kind: kind, id: row[0] }; }
+    }
+    for (i = 0; i < t.food.length; i++) test("food", t.food[i], t.food[i][1], t.food[i][2], 0);
+    for (i = 0; i < t.eggs.length; i++) test("egg", t.eggs[i], t.eggs[i][2], t.eggs[i][3], 0);
+    for (i = 0; i < t.ants.length; i++) if (t.ants[i][8]) test("ant", t.ants[i], t.ants[i][3], t.ants[i][4], 20 * dpr);
+    selected = best;
+    if (!best) $("sel").textContent = "Click an ant, egg or food patch.";
+    dirty = true; refreshPanels();
+  });
+
+  $("play").onclick = togglePlay;
+  function togglePlay() {
+    if (!R) return;
+    playing = !playing; $("play").textContent = playing ? "Pause" : "Play";
+    if (playing && cur >= R.ticks.length - 1) { cur = 0; dirty = true; }
+    lastTs = 0; acc = 0;
+  }
+  $("stepf").onclick = function () { setTick(cur + 1); };
+  $("stepb").onclick = function () { setTick(cur - 1); };
+  scrub.oninput = function () { setTick(+scrub.value); };
+  window.addEventListener("keydown", function (e) {
+    if (e.target && (e.target.tagName === "SELECT" || e.target.tagName === "INPUT" && e.target.type !== "range")) return;
+    if (e.key === " ") { e.preventDefault(); togglePlay(); }
+    else if (e.key === "ArrowRight") setTick(cur + (e.shiftKey ? 100 : 1));
+    else if (e.key === "ArrowLeft") setTick(cur - (e.shiftKey ? 100 : 1));
+  });
+  window.addEventListener("resize", function () { resize(); if (R) drawCharts(false); });
+
+  $("file").onchange = function () {
+    var f = this.files[0]; if (!f) return;
+    setStatus("Reading " + f.name + "...");
+    f.text().then(function (s) { load(s, f.name); }, function (e) { setError("Read failed: " + e); });
+  };
+  document.addEventListener("dragover", function (e) { e.preventDefault(); });
+  document.addEventListener("drop", function (e) {
+    e.preventDefault();
+    var f = e.dataTransfer.files[0]; if (f) f.text().then(function (s) { load(s, f.name); });
+  });
+
+  function frame(ts) {
+    if (playing && R) {
+      if (lastTs) {
+        acc += (ts - lastTs) / 1000 * speed;
+        var adv = Math.floor(acc);
+        if (adv > 0) {
+          acc -= adv;
+          var n = Math.min(R.ticks.length - 1, cur + adv);
+          if (n !== cur) { cur = n; dirty = true; }
+          if (cur >= R.ticks.length - 1) { playing = false; $("play").textContent = "Play"; }
+        }
+      }
+      lastTs = ts;
+    }
+    if (dirty) { dirty = false; render(); refreshPanels(); }
+    requestAnimationFrame(frame);
+  }
+
+  resize();
+  requestAnimationFrame(frame);
+
+  var qs = new URLSearchParams(location.search).get("replay");
+  if (qs) {
+    setStatus("Fetching " + qs + " ...");
+    fetch(qs).then(function (r) {
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      return r.text();
+    }).then(function (s) { load(s, qs); }).catch(function (e) {
+      setError("Could not load " + qs + ": " + e.message + (location.protocol === "file:" ? "\n(browsers often block fetch from file://; use the file picker or serve over http)" : ""));
+    });
+  }
+  window.__viewer = { get tick() { return cur; }, setTick: setTick, get replay() { return R; } };
+})();
+</script>
+</body>
+</html>
