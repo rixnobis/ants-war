@@ -39,6 +39,10 @@ An ant calls the engine by storing a slot number byte to `0x1f802081`, with argu
 ant's RAM or scratchpad, entirely; a bad pointer returns `-1` (`0xffffffff`) and does nothing.
 Every slot reads the state as it was at the START of the tick; every action is an intention
 applied when the tick resolves. Calling an action twice in a tick replaces the first call.
+A dead ant's intentions are discarded.
+
+Every slot call costs the caller 50 cycles of its turn, plus 20 per entry that `sense`,
+`listen` or `smell` writes. A store of 0 to the slot byte is a violation.
 
 | slot | name | args | returns |
 |---|---|---|---|
@@ -123,8 +127,9 @@ The stamp is free. Eggs can be sensed and bitten by anyone.
 
 ## Resolution order
 
-At the end of each tick: bites (simultaneous), then eat, feed and lay (in order of strength,
-highest first, then a seeded draw), then movement, then deaths, then upkeep and starvation,
+At the end of each tick: ants whose turn broke a machine rule die, then bites (simultaneous),
+then ants at 0 hp die, then eat, feed and lay (in order of strength, highest first, then a
+seeded draw), then movement, then upkeep and starvation (an ant starved to 0 hp dies at once),
 then hatching, then shouts become audible (to every ant within 1.0 of the shouter, for the
 next tick only, the shouter excluded) and pheromones decay (strength starts at 255, loses 1
 per tick, at most 4096 marks on the map, oldest dropped first), then the watchdog, then the
@@ -138,7 +143,8 @@ come out of its crop. An ant that cannot pay dies instead.
 
 ## Type-IDs and winning
 
-Each colony is issued a random nonzero 32-bit type-ID per match. Every ant has a private
+Each colony is issued a random nonzero 32-bit type-ID per match, from a random stream
+separate from the one that lays out the map, so the map reveals nothing about it. Every ant has a private
 type-ID register, 0 at birth, that only its own code can write (`set_type`) and only it can
 read (`self`). An ant with type-ID 0 belongs to nobody.
 
@@ -146,8 +152,10 @@ read (`self`). An ant with type-ID 0 belongs to nobody.
   scratchpad (the default blob). In a series, each player commits a 1 kB Queen blob by hash
   before the match and is handed the type-ID to put in it themselves.
 - A Queen still at type-ID 0 at the end of tick 16 dies.
+- A colony whose executable is not a valid PS-EXE that fits in RAM forfeits before tick 1.
+- The watchdog's reset does not clear the type-ID register.
 - From tick 16 on, the match ends when the living ants carry at most one distinct nonzero
-  type-ID. That type-ID's colony wins; none left is a draw. A match that reaches the tick
+  type-ID. That type-ID's colony wins; none left, or a type-ID no colony was issued, is a draw. A match that reaches the tick
   limit (20000 in v0) is a draw.
 
 Since code can be taken over, the winner is whoever's type-ID is still running, not whoever's
