@@ -1,0 +1,87 @@
+-- Every number of the Ants War ruleset lives here. Fixed point is 1.3.12 (4096 = 1.0).
+-- Values marked "chosen" are not given by RULES.md and are picked by the engine.
+local R = {}
+
+R.version = "v0"
+R.tick_limit = 20000
+R.tick_first = 1            -- ticks are numbered from 1
+R.type_check_tick = 16      -- queens at type-ID 0 die at the end of this tick; the end check starts here
+
+-- Map and geometry
+R.one = 4096
+R.map_min = -32768          -- [-8.0, +8.0)
+R.map_max = 32767
+R.contact = 256             -- 0.0625
+R.shout_radius = 4096       -- 1.0
+R.queen_ring = 16384        -- 4.0
+R.max_colonies_divisor = 360 -- colony count must divide this (angles are whole degrees)
+
+-- Guest address space
+R.ram_size = 0x200000
+R.spad_base = 0x1f800000
+R.spad_size = 0x400
+R.default_sp = 0x801ffff0
+R.boot_sr = 0x40000000
+R.exe_header = 0x800
+R.bad_ptr = 0xffffffff
+R.exec_slot_addr = 0x1f802081
+
+-- Worker stat points
+R.points_max = 30
+R.worker_level = 1
+R.queen_level = 4
+R.brain_base, R.brain_per = 2000, 1000
+R.speed_base, R.speed_per = 16, 8
+R.bite_base, R.bite_per = 1, 1
+R.crop_base, R.crop_per = 200, 100
+R.eat_base, R.eat_per = 20, 10
+R.hp_base, R.hp_per = 10, 5
+R.sense_base, R.sense_per = 1024, 256
+R.upkeep_base = 1
+R.upkeep_div = 16
+
+-- Queen (fixed stats). Self reports points: speed 8 is not 16 + 8k, so it reports 0.
+R.queen = {
+  cycles = 20000, speed = 8, strength = 5, hp = 100, sense = 2048, upkeep = 4,
+  crop_max = 0xffffffff,
+  points = { brain = 18, speed = 0, strength = 5, stamina = 18, sense = 4 },
+  start_store = 10000,       -- chosen
+}
+
+-- Costs
+R.cost_bite = 2
+R.cost_shout_base, R.cost_shout_div = 1, 8
+R.cost_mark = 1
+R.shout_min, R.shout_max = 1, 32
+R.feed_loss_num, R.feed_loss_den = 1, 10
+R.death_num, R.death_den, R.death_add = 75, 100, 100
+R.egg_destroy_num, R.egg_destroy_den = 85, 100
+
+-- Eggs
+R.hatch_crop = 100            -- a hatchling starts with 100 calories in its crop, out of the egg body cost
+R.egg_base, R.egg_per_point = 100, 20
+R.hatch_base, R.hatch_div = 50, 10
+
+-- List limits
+R.sense_cap, R.listen_cap, R.smell_cap = 32, 16, 32
+R.sense_item, R.heard_item, R.scent_item, R.self_size, R.genome_size = 16, 40, 12, 36, 8
+R.stamp_size = 1024
+
+-- Pheromones
+R.pher_start, R.pher_decay, R.pher_cap = 255, 1, 4096
+
+-- Watchdog
+R.watchdog_turns = 8
+R.watchdog_cost = 50
+
+-- Food placement (chosen). Groups are replicated once per colony by rotation.
+R.food = {
+  rich_groups = 8, rich_calories = 3000,
+  lean_groups = 12, lean_cap = 300, lean_regrow_period = 5, lean_regrow_amount = 1,
+  radius_min = 4096, radius_max = 24576,
+}
+
+-- Mock vm
+R.mock_slot_cycles = 20
+
+return R

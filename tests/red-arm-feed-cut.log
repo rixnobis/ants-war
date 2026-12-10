@@ -1,0 +1,57 @@
+ok   prng: fnv1a32 and seeded state match the C reference
+ok   prng: xoshiro128** outputs match the C reference
+ok   prng: below(n) matches the C reference rejection sampler
+ok   prng: mul32 is exact
+ok   prng: below stays in range and hits every value
+ok   pointers: self rejects every bad pointer class and does nothing
+ok   pointers: self accepts every valid segment and an exact fit at the end of RAM
+ok   pointers: sense rejects every bad pointer class and does nothing
+ok   pointers: sense accepts every valid segment and an exact fit at the end of RAM
+ok   pointers: shout rejects every bad pointer class and does nothing
+ok   pointers: shout accepts every valid segment and an exact fit at the end of RAM
+ok   pointers: listen rejects every bad pointer class and does nothing
+ok   pointers: listen accepts every valid segment and an exact fit at the end of RAM
+ok   pointers: smell rejects every bad pointer class and does nothing
+ok   pointers: smell accepts every valid segment and an exact fit at the end of RAM
+ok   pointers: lay genome rejects every bad pointer class and does nothing
+ok   pointers: lay genome accepts every valid segment and an exact fit at the end of RAM
+ok   pointers: lay stamp rejects every bad pointer class and does nothing
+ok   pointers: lay stamp accepts every valid segment and an exact fit at the end of RAM
+ok   pointers: shout length outside 1..32 and lay from a worker return -1
+ok   slots: self writes the 36-byte layout
+ok   slots: sense orders by distance, dx, dy, engine order; records handles
+ok   slots: a handle means nothing on the next tick
+ok   slots: a repeated action replaces the first call
+ok   slots: shout is audible next tick only, to ants within 1.0, not the shouter
+ok   slots: mark, smell ordering and decay
+ok   slots: move is clamped to speed in the same direction and to the map
+ok   slots: bite costs 2 and needs contact; out of contact does nothing
+FAIL feed: 10% is lost into a worker (rounded down)
+     ./tests/test_world.lua:20: received: expected 90, got 100
+ok   feed: nothing is lost into a Queen
+ok   feed: needs contact, and the target's crop space limits it
+ok   eat: moves food into the crop up to the eat rate and free space
+ok   eggs: cost 100 + 20 per point from the store, hatch after 50 + cost/10 ticks
+ok   eggs: one per tick, the last lay call wins, an unaffordable lay does nothing
+ok   starvation: an empty crop loses 1 hp per tick
+ok   starvation: a worker at 0 hp dies and leaves food
+ok   death: leaves 75% of (crop + 100) as non-regrowing food
+ok   death: a destroyed egg leaves 85% of its cost
+ok   bites are simultaneous: two ants killing each other both die
+ok   type-ID: a Queen still at 0 at the end of tick 16 dies, not before
+ok   type-ID: set_type on tick 16 saves the Queen (applied before the check)
+ok   end: one nonzero type-ID left wins, only from tick 16
+ok   end: no type-ID left is a draw
+ok   end: two distinct type-IDs keep playing; the tick limit draws
+ok   watchdog: reset after 8 turns without kick, not before
+ok   watchdog: a kick every turn never resets
+ok   watchdog: an ant that cannot pay the 50 calories dies instead
+ok   sandbox: a violation kills the ant at the end of its turn
+ok   food: placement has the Queens' rotational symmetry (2 and 3 colonies)
+ok   food: the seed changes the layout, the same seed repeats it
+ok   food: lean patches regrow to their cap, rich patches never do
+ok   match: two scripted colonies, 2000 ticks, byte-identical replays for the same seed
+ok   vm_redux (fake PCSX): boot state, swap, slots and a short match
+ok   hygiene: no clock, date or host randomness in engine/
+ok   hygiene: pairs() appears only where order cannot matter
+55 tests, 1 failed
