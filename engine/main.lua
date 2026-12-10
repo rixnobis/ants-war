@@ -1,14 +1,15 @@
--- Entry point for Redux (-dofile). Reads the global ANTS_CONFIG table:
---   { seed = "...", out = "replay.jsonl", max_ticks = <optional>, engine_dir = "<path to engine/>",
---     colonies = { { name = "...", exe_path = "...", sha256 = "...", blob_path = "<optional>" }, ... } }
-local cfg = assert(ANTS_CONFIG, "ANTS_CONFIG is not set")
-
-local dir = cfg.engine_dir
-if not dir then
-  local src = debug.getinfo(1, "S").source
-  dir = src:match("^@(.*)/[^/]*$") or "."
+-- Entry point for Redux (-dofile). Reads the global ANTS_CONFIG_TEXT: the hex-encoded key=value
+-- configuration written by tools/run-match.sh (see config.lua). Nothing in it is ever run as Lua.
+local here = debug.getinfo(1, "S").source:match("^@(.*)/[^/]*$") or "."
+package.path = here .. "/?.lua;" .. package.path
+local okc, cfg = pcall(function() return require("config").parse(ANTS_CONFIG_TEXT) end)
+if not okc then
+  io.stderr:write("ants engine error: ", tostring(cfg), "\n")
+  print("ants engine error: " .. tostring(cfg))
+  PCSX.quit(1)
+  return
 end
-package.path = dir .. "/?.lua;" .. package.path
+package.path = cfg.engine_dir .. "/?.lua;" .. package.path
 
 local function slurp(path)
   local f = assert(io.open(path, "rb"))

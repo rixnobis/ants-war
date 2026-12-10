@@ -81,7 +81,8 @@ R.food = {
   radius_min = 4096, radius_max = 24576,
 }
 
--- Mock vm
-R.mock_slot_cycles = 20
+-- Slot cycle cost: per call, and per entry written by sense, listen or smell.
+R.slot_cycles = 50
+R.slot_entry_cycles = 20
 
 return R

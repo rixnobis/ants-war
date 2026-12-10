@@ -150,10 +150,8 @@ return function(T)
     local w = H.world(2)
     local a = H.worker(w, 1, 700, 700, nil, 0)
     a.hp = 1
-    w:begin_tick(); w:resolve()          -- hp 0 after upkeep
-    T.ok(a.alive, "deaths come before starvation in the order")
-    w:begin_tick(); w:resolve()
-    T.ok(not a.alive)
+    w:begin_tick(); w:resolve()          -- hp 0 after upkeep: dies at once
+    T.ok(not a.alive, "starved to 0 hp dies in the same tick")
     T.eq(H.food_at(w, 700, 700).cal, 75)
   end)
 

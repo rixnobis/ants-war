@@ -82,6 +82,11 @@ function P:result(res)
   })) } }))
 end
 
+-- An engine error aborts the match; it is recorded as the last line.
+function P:engine_error(msg)
+  self:line(obj({ { "engine_error", tostring(msg) } }))
+end
+
 function P:close() self.f:close() end
 
 return P

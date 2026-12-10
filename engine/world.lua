@@ -70,12 +70,13 @@ function W.new(rules, seed, colonies)
   self.acquired = {}   -- type_id -> calories eaten this tick (read through stats())
   self.result = nil
 
-  -- Type-IDs: random, nonzero, distinct.
+  -- Type-IDs: random, nonzero, distinct, from a stream of their own so the map reveals nothing about them.
   self.type_ids = {}
+  local tprng = Prng.new(seed .. "\0type-id")
   for i = 1, n do
     local t
     repeat
-      t = self.prng:next_u32()
+      t = tprng:next_u32()
       local dup = false
       for j = 1, i - 1 do if self.type_ids[j] == t then dup = true end end
     until t ~= 0 and not dup
@@ -176,7 +177,7 @@ function W:begin_tick()
   self.tick = self.tick + 1
   self.events, self.spawned, self.resets, self.died = {}, {}, {}, {}
   self.acquired = {}
-  for i = 1, #self.ants do self.ants[i].int = {} end
+  for i = 1, #self.ants do self.ants[i].int = {}; self.ants[i].cache = {} end
 end
 
 function W:event(...) self.events[#self.events + 1] = { ... } end
@@ -204,7 +205,22 @@ function W:self_view(a)
 end
 
 -- Returns up to rules.sense_cap entries nearest first, and records the handle list.
+-- Results of sense, smell and listen cannot change within a tick, so each is computed once per ant per
+-- tick (at the full cap) and later calls take a prefix of it. begin_tick clears the caches.
 function W:sense(a, max)
+  local r = self.rules
+  local c = a.cache
+  if not c then c = {}; a.cache = c end
+  local full = c.sense
+  if not full then full = self:sense_full(a); c.sense = full end
+  local n = math.min(#full, max, r.sense_cap)
+  local out = {}
+  for i = 1, n do out[i] = full[i] end
+  a.sensed = { tick = self.tick, list = out }
+  return out
+end
+
+function W:sense_full(a)
   local r = self.rules
   local rad2 = a.sense * a.sense
   local out, ord = {}, 0
@@ -230,13 +246,22 @@ function W:sense(a, max)
     if p.alive and p.cal > 0 then add(3, 0, 0, p, p.cal, p) end
   end
   sorted(out)
-  local n = math.min(#out, max, r.sense_cap)
-  for i = #out, n + 1, -1 do out[i] = nil end
-  a.sensed = { tick = self.tick, list = out }
+  for i = #out, r.sense_cap + 1, -1 do out[i] = nil end
   return out
 end
 
 function W:smell(a, max)
+  local c = a.cache
+  if not c then c = {}; a.cache = c end
+  local full = c.smell
+  if not full then full = self:smell_full(a); c.smell = full end
+  local n = math.min(#full, max, self.rules.smell_cap)
+  local out = {}
+  for i = 1, n do out[i] = full[i] end
+  return out
+end
+
+function W:smell_full(a)
   local rad2 = a.sense * a.sense
   local out = {}
   for i = 1, #self.pher do
@@ -246,12 +271,22 @@ function W:smell(a, max)
     if d2 <= rad2 then out[#out + 1] = { dx = dx, dy = dy, d2 = d2, ord = i, value = p.value, strength = p.strength } end
   end
   sorted(out)
-  local n = math.min(#out, max, self.rules.smell_cap)
-  for i = #out, n + 1, -1 do out[i] = nil end
+  for i = #out, self.rules.smell_cap + 1, -1 do out[i] = nil end
   return out
 end
 
 function W:listen(a, max)
+  local c = a.cache
+  if not c then c = {}; a.cache = c end
+  local full = c.listen
+  if not full then full = self:listen_full(a); c.listen = full end
+  local n = math.min(#full, max, self.rules.listen_cap)
+  local out = {}
+  for i = 1, n do out[i] = full[i] end
+  return out
+end
+
+function W:listen_full(a)
   local rad2 = self.rules.shout_radius * self.rules.shout_radius
   local out = {}
   for i = 1, #self.audible do
@@ -263,8 +298,7 @@ function W:listen(a, max)
     end
   end
   sorted(out)
-  local n = math.min(#out, max, self.rules.listen_cap)
-  for i = #out, n + 1, -1 do out[i] = nil end
+  for i = #out, self.rules.listen_cap + 1, -1 do out[i] = nil end
   return out
 end
 
@@ -327,19 +361,18 @@ function W:resolve()
   local ants = self.ants
   local tick = self.tick
 
-  -- 0. Type-ID writes, and the end of any ant that broke the sandbox.
+  -- 0. Ants whose turn broke a machine rule die first. A dead ant's intentions are discarded.
   for i = 1, #ants do
     local a = ants[i]
-    if a.int.set_type ~= nil then a.type_id = a.int.set_type end
-    if a.doomed then a.hp = 0; a.int = { set_type = nil } end
+    if a.alive and a.doomed then self:kill(a) end
   end
 
-  -- 1. Bites, simultaneous.
+  -- 1. Bites, simultaneous (living ants only).
   local dmg = {}
   local egg_hit = {}
   for i = 1, #ants do
     local a = ants[i]
-    local h = a.int.bite
+    local h = a.alive and a.int.bite
     if h then
       local kind, t = target_of(self, a, h)
       if kind and kind ~= 3 and in_contact(a, t, r) and a.crop >= r.cost_bite then
@@ -367,11 +400,23 @@ function W:resolve()
     end
   end
 
+  -- 1b. Ants at 0 hp die.
+  for i = 1, #ants do
+    local a = ants[i]
+    if a.alive and a.hp <= 0 then self:kill(a) end
+  end
+
+  -- 1c. Type-ID writes of the ants still alive.
+  for i = 1, #ants do
+    local a = ants[i]
+    if a.alive and a.int.set_type ~= nil then a.type_id = a.int.set_type end
+  end
+
   -- 2. Eat, feed and lay: by strength (highest first), then a seeded draw.
   local actors = {}
   for i = 1, #ants do
     local a = ants[i]
-    if a.int.eat or a.int.feed or a.int.lay then
+    if a.alive and (a.int.eat or a.int.feed or a.int.lay) then
       actors[#actors + 1] = { a = a, key = self.prng:next_u32() }
     end
   end
@@ -435,7 +480,7 @@ function W:resolve()
   -- 3. Movement, clamped to the ant's speed in the same direction and to the map.
   for i = 1, #ants do
     local a = ants[i]
-    local m = a.int.move
+    local m = a.alive and a.int.move
     if m then
       local dx, dy = m[1], m[2]
       while math.abs(dx) > 1048576 or math.abs(dy) > 1048576 do dx, dy = div_trunc(dx, 2048), div_trunc(dy, 2048) end
@@ -449,13 +494,7 @@ function W:resolve()
     end
   end
 
-  -- 4. Deaths.
-  for i = 1, #ants do
-    local a = ants[i]
-    if a.alive and a.hp <= 0 then self:kill(a) end
-  end
-
-  -- 5. Upkeep and starvation.
+  -- 4. Upkeep and starvation. An ant starved to 0 hp dies at once.
   for i = 1, #ants do
     local a = ants[i]
     if a.alive then
@@ -465,11 +504,12 @@ function W:resolve()
         a.crop = 0
       else
         a.hp = a.hp - 1
+        if a.hp <= 0 then self:kill(a) end
       end
     end
   end
 
-  -- 6. Hatching.
+  -- 5. Hatching.
   for i = 1, #self.eggs do
     local e = self.eggs[i]
     if e.alive and e.hatch <= tick then
@@ -483,7 +523,7 @@ function W:resolve()
     end
   end
 
-  -- 7. Shouts become audible, pheromones decay and new marks land, lean patches regrow.
+  -- 6. Shouts become audible, pheromones decay and new marks land, lean patches regrow.
   self.audible = {}
   for i = 1, #ants do
     local a = ants[i]
@@ -528,7 +568,7 @@ function W:resolve()
     end
   end
 
-  -- 8. Watchdog.
+  -- 7. Watchdog.
   for i = 1, #ants do
     local a = ants[i]
     if a.alive and a.turned == tick then
@@ -551,7 +591,7 @@ function W:resolve()
     end
   end
 
-  -- 9. Queens still at type-ID 0 die at the end of the type check tick.
+  -- 8. Queens still at type-ID 0 die at the end of the type check tick.
   if tick == r.type_check_tick then
     for i = 1, #ants do
       local a = ants[i]
@@ -559,7 +599,7 @@ function W:resolve()
     end
   end
 
-  -- 10. End check.
+  -- 9. End check.
   if tick >= r.type_check_tick then
     local first, multiple = nil, false
     for i = 1, #ants do
@@ -572,7 +612,12 @@ function W:resolve()
       if first then
         local col = 0
         for c = 1, self.ncol do if self.type_ids[c] == first then col = c end end
-        self.result = { outcome = "win", colony = col, type_id = first, tick = tick }
+        if col == 0 then
+          -- A type-ID no colony was issued wins nothing.
+          self.result = { outcome = "draw", reason = "foreign type-ID", colony = 0, type_id = first, tick = tick }
+        else
+          self.result = { outcome = "win", colony = col, type_id = first, tick = tick }
+        end
       else
         self.result = { outcome = "draw", reason = "extinct", colony = 0, type_id = 0, tick = tick }
       end

@@ -1,4 +1,4 @@
--- Redux adapter. UNTESTED: written against the planned PCSX.runSlice / stopSlice / execSlots API.
+-- Redux adapter, written against the PCSX.runSlice / stopSlice / execSlots API.
 -- Each ant owns a 2 MB RAM image, a 1 kB scratchpad and a copy of the register struct. A turn swaps
 -- the ant into the emulator's single CPU, runs a slice, and swaps it back out.
 local ffi = require("ffi")
@@ -11,27 +11,15 @@ V.__index = V
 local REG_BYTES = ffi.offsetof("psxRegisters", "rawPC")  -- GPR, CP0, CP2 data and control
 local BIU_ADDR = 0xfffe0130
 local BIU_VALUE = 0x0001e988
+local ROM_SIZE = 0x80000                                  -- BIOS ROM, 512 kB
 local STUB_OFFSET = 0x10000                               -- physical RAM offset of the setup stubs
 
-local function u32le(s, o)
-  local a, b, c, d = s:byte(o + 1, o + 4)
-  return a + b * 256 + c * 65536 + d * 16777216
-end
+local Psexe = require("psexe")
 
--- Parse a PS-EXE once per colony.
+-- Parse a PS-EXE once per colony. The match driver has already checked every executable.
 local function parse_exe(exe)
-  assert(#exe >= R.exe_header, "ps-exe too short")
-  assert(exe:sub(1, 8) == "PS-X EXE", "bad ps-exe magic")
-  local h = {
-    pc = u32le(exe, 0x10), gp = u32le(exe, 0x14), addr = u32le(exe, 0x18), size = u32le(exe, 0x1c),
-    sp_base = u32le(exe, 0x30), sp_off = u32le(exe, 0x34),
-  }
-  local region, off = Slots.resolve(h.addr, math.max(h.size, 1))
-  assert(region == "ram", "ps-exe load address outside RAM")
-  assert(#exe >= R.exe_header + h.size, "ps-exe payload truncated")
-  h.phys = off
-  h.sp = h.sp_base ~= 0 and (h.sp_base + h.sp_off) % 4294967296 or R.default_sp
-  h.payload = exe:sub(R.exe_header + 1, R.exe_header + h.size)
+  local h, err = Psexe.parse(exe)
+  if not h then error(err, 0) end
   return h
 end
 
@@ -77,12 +65,24 @@ end
 
 function V.new(config, world)
   assert(PCSX and PCSX.runSlice and PCSX.stopSlice and PCSX.execSlots, "this Redux has no runSlice API")
+  -- The engine only runs on the interpreter with the 2 MB RAM layout. Anything else shares state between
+  -- ants (8 MB RAM) or bypasses the sandbox (dynarec), so refuse to start.
+  local emu = PCSX.settings and PCSX.settings.emulator
+  if type(emu) ~= "table" then error("engine error: PCSX.settings.emulator is not available", 0) end
+  if emu.Dynarec ~= false then error("engine error: the interpreter must be active (run with -interpreter)", 0) end
+  if emu["8Megs"] ~= false then error("engine error: the 8 MB RAM setting must be off", 0) end
   local self = setmetatable({}, V)
   self.config = config
   self.world = world
   self.mem = PCSX.getMemPtr()
   self.spad = PCSX.getScratchPtr()
   self.regs = PCSX.getRegisters()
+  -- Slot calls are charged to the guest cycle counter, so the register struct must expose it.
+  if not pcall(function() return self.regs.cycle end) then
+    error("engine error: psxRegisters.cycle is not exposed by this Redux", 0)
+  end
+  -- BEV vectors land in the ROM, which must be zero-filled (no BIOS code may run).
+  ffi.fill(PCSX.getRomPtr(), ROM_SIZE)
   self.ctx = {}
   self.exes = {}
   self.loaded = nil
@@ -90,8 +90,18 @@ function V.new(config, world)
   init_biu(self.mem)
 
   self.machine = setmetatable({ mem = self.mem, spad = self.spad, regs = self.regs }, Machine)
-  for n = 0, 255 do
-    PCSX.execSlots[n] = function() Slots.exec(n, self.machine, self.world, self.cur) end
+  -- Slot 0 is not registered: a store of 0 is a violation in the sandbox and never reaches the engine.
+  -- Redux swallows errors raised by a handler, so every handler runs under the engine's own pcall; an
+  -- error is kept in self.fatal and aborts the match at the end of the turn.
+  for n = 1, 255 do
+    PCSX.execSlots[n] = function()
+      if self.fatal then return end
+      if not self.cur then self.fatal = "slot " .. n .. " fired outside a turn"; return end
+      local ok, cost = pcall(Slots.exec, n, self.machine, self.world, self.cur)
+      if not ok then self.fatal = "slot " .. n .. " handler failed: " .. tostring(cost); PCSX.stopSlice(); return end
+      -- The call costs cycles of the caller's budget (the running slice sees its budget consumed).
+      self.regs.cycle = self.regs.cycle + cost
+    end
   end
   return self
 end
@@ -171,6 +181,7 @@ function V:run_turn(ant)
   self.cur = ant
   local res = PCSX.runSlice { cycles = ant.cycles, sandbox = true }
   self.cur = nil
+  if self.fatal then error("engine error: " .. self.fatal, 0) end
   local region = Slots.resolve(res.pc, 1)
   return res.violations or 0, region ~= "ram"
 end

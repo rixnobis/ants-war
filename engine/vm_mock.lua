@@ -72,8 +72,7 @@ local function make_sys(ctx, vm)
   -- Raw slot call: charges cycles, ends the turn when asked or when the budget is spent.
   function sys.slot(n, a0, a1, a2, a3)
     m.regs.a0, m.regs.a1, m.regs.a2, m.regs.a3 = (a0 or 0) % 4294967296, (a1 or 0) % 4294967296, 0, 0
-    Slots.exec(n, m, vm.world, ctx.ant)
-    ctx.spent = ctx.spent + R.mock_slot_cycles
+    ctx.spent = ctx.spent + Slots.exec(n, m, vm.world, ctx.ant)
     local v = m.regs.v0
     if m.ended or ctx.spent >= ctx.budget then coroutine.yield() end
     return v

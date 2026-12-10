@@ -12,27 +12,30 @@ local char, byte = string.char, string.byte
 
 local BAD = R.bad_ptr
 
--- Map a whole guest range to a region and offset, or nil when any part falls outside.
+-- THE guest address model. It decides which guest ranges an ant may reach, both for slot pointers
+-- (S.resolve below) and for the end-of-turn pc check in vm_redux.lua. It MUST match the sandbox of
+-- PCSX.runSlice: change one and change the other.
+--   RAM: physical (addr & 0x1fffffff) below 0x00800000, folded modulo 2 MB, reachable through KUSEG,
+--        KSEG0 and KSEG1. A range may not cross a segment boundary or the 2 MB fold.
+--   Scratchpad: physical 0x1f800000-0x1f8003ff through KUSEG and KSEG0 only (not KSEG1).
+-- Returns "ram" or "spad" and the offset of the first byte, or nil when any part is outside.
 function S.resolve(addr, len)
   if addr < 0 or addr > 0xffffffff or len < 0 then return nil end
   if addr + len > 0x100000000 then return nil end
   local last = addr + (len > 0 and len - 1 or 0)
-  local phys, plast
-  if addr < 0x80000000 then phys, plast = addr, last
-  elseif addr < 0xa0000000 then
-    if last >= 0xa0000000 then return nil end
-    phys, plast = addr - 0x80000000, last - 0x80000000
-  elseif addr < 0xc0000000 then
-    if last >= 0xc0000000 then return nil end
-    phys, plast = addr - 0xa0000000, last - 0xa0000000
-  else
-    return nil
+  local seg
+  if addr < 0x80000000 then seg = 0 elseif addr < 0xa0000000 then seg = 1 elseif addr < 0xc0000000 then seg = 2 else return nil end
+  local lseg
+  if last < 0x80000000 then lseg = 0 elseif last < 0xa0000000 then lseg = 1 elseif last < 0xc0000000 then lseg = 2 else return nil end
+  if seg ~= lseg then return nil end
+  local phys, plast = addr % 0x20000000, last % 0x20000000
+  if plast < 0x800000 then
+    local fold = R.ram_size
+    if math.floor(phys / fold) ~= math.floor(plast / fold) then return nil end
+    return "ram", phys % fold
   end
-  if addr < 0x80000000 and last >= 0x80000000 then return nil end
-  if plast < R.ram_size and phys < R.ram_size then return "ram", phys end
-  -- The scratchpad is only reachable through its KUSEG address.
-  if addr >= R.spad_base and addr < R.spad_base + R.spad_size and last < R.spad_base + R.spad_size then
-    return "spad", addr - R.spad_base
+  if seg ~= 2 and phys >= 0x1f800000 and plast < 0x1f800000 + R.spad_size then
+    return "spad", phys - 0x1f800000
   end
   return nil
 end
@@ -150,11 +153,17 @@ end
 
 H[14] = function(m, w, a) w:kick(a); return 0 end
 
--- Run slot n for ant a. Unknown slots return -1.
+-- Cycle cost of a slot call: a fixed charge, plus a charge per entry written by sense/listen/smell.
+local LISTS = { [4] = true, [7] = true, [9] = true }
+
+-- Run slot n for ant a. Unknown slots return -1. Returns the cycles to charge the caller.
 function S.exec(n, m, w, a)
   local h = H[n]
   local v = h and h(m, w, a) or BAD
   m:set_reg("v0", v)
+  local cost = R.slot_cycles
+  if LISTS[n] and v ~= BAD then cost = cost + R.slot_entry_cycles * v end
+  return cost
 end
 
 return S

@@ -6,14 +6,17 @@ return function(T)
 
   -- Addresses that are bad for any access of 4 bytes or more.
   local bad_addrs = {
-    ["past RAM end"] = 0x00200000, ["past RAM end kseg0"] = 0x80200000, ["past RAM end kseg1"] = 0xa0200000,
+    ["past the 8 MB window"] = 0x00800000, ["past the 8 MB window kseg0"] = 0x80800000, ["past the 8 MB window kseg1"] = 0xa0800000,
+    ["straddles the 8 MB window"] = 0x007ffffe, ["straddles the 2 MB fold"] = 0x003ffffe,
     ["straddles RAM end"] = 0x001ffffe, ["straddles RAM end kseg0"] = 0x801ffffe, ["kseg2"] = 0xc0000000,
     ["BIU register"] = 0xfffe0130, ["hardware io"] = 0x1f801000, ["exec slot byte"] = 0x1f802081,
     ["past scratchpad"] = 0x1f800400, ["straddles scratchpad end"] = 0x1f8003fe, ["before scratchpad"] = 0x1f7ffffe,
-    ["scratchpad via kseg0"] = 0x9f800000, ["scratchpad via kseg1"] = 0xbf800000, ["ROM"] = 0xbfc00000,
+    ["scratchpad via kseg1"] = 0xbf800000, ["scratchpad kseg0 end straddle"] = 0x9f8003fe, ["ROM"] = 0xbfc00000,
     ["wraps the address space"] = 0xfffffffe, ["kuseg into kseg0"] = 0x7ffffffe,
   }
-  local good_addrs = { ["RAM"] = 0x100, ["RAM kseg0"] = 0x80000100, ["RAM kseg1"] = 0xa0000100, ["scratchpad"] = 0x1f800000 }
+  local good_addrs = { ["RAM"] = 0x100, ["RAM kseg0"] = 0x80000100, ["RAM kseg1"] = 0xa0000100, ["scratchpad"] = 0x1f800000,
+    ["RAM mirror 2"] = 0x00200100, ["RAM mirror 4 kseg0"] = 0x80600100, ["RAM mirror 3 kseg1"] = 0xa0400100,
+    ["scratchpad via kseg0"] = 0x9f800000 }
 
   local function names(t)
     local n = {}

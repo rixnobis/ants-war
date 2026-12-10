@@ -25,21 +25,28 @@ if [ -z "$redux" ] || [ -z "$seed" ] || [ -z "$out" ] || [ $# -lt 1 ]; then
   exit 2
 fi
 
-# Lua long-string literal that survives any content.
-lq() { printf '[==[%s]==]' "$1"; }
+# No string from the command line or from a file name is ever spliced into Lua source. Every value is
+# hex-encoded; engine/config.lua decodes it with a strict parser. The only text placed in Lua source
+# is the hex/key text itself, which cannot contain a quote or a bracket.
+hex() { printf '%s' "$1" | od -An -v -tx1 | tr -d ' \n'; }
+
+case "$max_ticks" in
+  *[!0-9]*) echo "--max-ticks must be a number" >&2; exit 2 ;;
+esac
 
 cfg=$(mktemp)
 trap 'rm -f "$cfg"' EXIT
 {
-  printf 'ANTS_CONFIG = {\n  seed = %s,\n  out = %s,\n  engine_dir = %s,\n' "$(lq "$seed")" "$(lq "$out")" "$(lq "$root/engine")"
-  [ -n "$max_ticks" ] && printf '  max_ticks = %s,\n' "$max_ticks"
-  printf '  colonies = {\n'
+  printf 'ANTS_CONFIG_TEXT = [==[\n'
+  printf 'seed=%s\nout=%s\nengine_dir=%s\n' "$(hex "$seed")" "$(hex "$out")" "$(hex "$root/engine")"
+  [ -n "$max_ticks" ] && printf 'max_ticks=%s\n' "$(hex "$max_ticks")"
   for exe in "$@"; do
-    sum=$(sha256sum "$exe" | cut -d' ' -f1)
-    name=$(basename "$exe" .ps-exe)
-    printf '    { name = %s, exe_path = %s, sha256 = "%s" },\n' "$(lq "$name")" "$(lq "$exe")" "$sum"
+    sum=$(sha256sum < "$exe" | cut -d' ' -f1)
+    name=$(basename -- "$exe" .ps-exe; echo x)   # sentinel keeps a trailing newline of the name
+    name=${name%x}; name=${name%?}
+    printf 'colony=%s:%s:%s\n' "$(hex "$name")" "$(hex "$exe")" "$(hex "$sum")"
   done
-  printf '  },\n}\n'
+  printf ']==]\n'
 } > "$cfg"
 
 "$redux" -no-ui -interpreter -stdout -dofile "$cfg" -dofile "$root/engine/main.lua"

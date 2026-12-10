@@ -10,7 +10,7 @@ function T.eq(a, b, msg)
 end
 function T.ok(c, msg) if not c then error(msg or "assertion failed", 2) end end
 
-for _, f in ipairs { "test_prng", "test_slots", "test_world", "test_match", "test_redux_smoke", "test_hygiene" } do
+for _, f in ipairs { "test_prng", "test_slots", "test_world", "test_match", "test_redux_smoke", "test_hardening", "test_hygiene" } do
   require(f)(T)
 end
 

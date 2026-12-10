@@ -2,6 +2,7 @@
 local Rules = require("rules")
 local World = require("world")
 local Replay = require("replay")
+local Psexe = require("psexe")
 
 local M = {}
 
@@ -26,14 +27,60 @@ function M.run(config)
     for k, v in pairs(config.rules or {}) do rules[k] = v end
   end
   local world = World.new(rules, config.seed, config.colonies)
+
+  -- A colony whose executable is not a valid PS-EXE that fits in RAM forfeits before tick 1.
+  local forfeits, valid = {}, {}
+  for i, c in ipairs(config.colonies) do
+    if config.vm == "redux" then
+      local h, err = Psexe.parse(c.exe)
+      if not h then forfeits[#forfeits + 1] = { colony = i, reason = err } end
+    end
+    if not forfeits[#forfeits] or forfeits[#forfeits].colony ~= i then valid[#valid + 1] = i end
+  end
+  if #forfeits > 0 and #valid <= 1 then
+    local res
+    local names = {}
+    for i, f in ipairs(forfeits) do names[i] = tostring(f.colony) end
+    local why = "forfeit " .. table.concat(names, ",")
+    if #valid == 1 then
+      res = { outcome = "win", reason = why, colony = valid[1], type_id = world.type_ids[valid[1]], tick = 0 }
+    else
+      res = { outcome = "draw", reason = why, colony = 0, type_id = 0, tick = 0 }
+    end
+    res.forfeits, res.type_ids = forfeits, world.type_ids
+    if config.out then
+      local replay = Replay.open(config.out)
+      replay:header(rules, config.seed, config.colonies, world.type_ids)
+      replay:result(res)
+      replay:close()
+    end
+    return res
+  end
+  -- Several colonies remain: the forfeiting ones are out, their queens never live.
+  for _, f in ipairs(forfeits) do world.ants[f.colony].alive = false end
+
   local vm = require(config.vm == "redux" and "vm_redux" or "vm_mock").new(config, world)
   local replay = config.out and Replay.open(config.out) or nil
   if replay then replay:header(rules, config.seed, config.colonies, world.type_ids) end
 
+  -- Any error from here on aborts the match and is recorded in the replay before it propagates.
+  local ok, res = pcall(M.play, config, rules, world, vm, replay)
+  if not ok then
+    if replay then replay:engine_error(res); replay:close() end
+    if vm.shutdown then pcall(vm.shutdown, vm) end
+    error(res, 0)
+  end
+  res.forfeits = forfeits
+  return res
+end
+
+function M.play(config, rules, world, vm, replay)
   for i, c in ipairs(config.colonies) do
-    local blob = c.blob or default_blob(world.type_ids[i])
-    assert(#blob == rules.stamp_size, "queen blob must be 1024 bytes")
-    vm:spawn(world.ants[i], blob)
+    if world.ants[i].alive then
+      local blob = c.blob or default_blob(world.type_ids[i])
+      assert(#blob == rules.stamp_size, "queen blob must be 1024 bytes")
+      vm:spawn(world.ants[i], blob)
+    end
   end
 
   local result
