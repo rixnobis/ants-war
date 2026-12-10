@@ -104,8 +104,8 @@ Workers are level 1. The Queen is level 4, with fixed stats: 20000 cycles per tu
 strength 5, 100 hp, sense radius 2048, and no crop cap. Her crop IS the nest store.
 
 - **Upkeep**, every tick, from the crop: 1 + (2 x brain + speed + strength + stamina + sense)
-  / 16, rounded down; the Queen pays 4. With an empty crop the ant loses 1 hp per tick
-  instead.
+  / 16, rounded down; the Queen pays 4. An ant that cannot pay it all pays what it has; with
+  an empty crop it loses 1 hp per tick instead.
 - **Costs per use**: bite 2, shout 1 + length / 8, mark 1. An action the ant cannot pay for
   does nothing.
 - **Eating** moves food from a patch in contact into the crop, up to the eat rate and the free
