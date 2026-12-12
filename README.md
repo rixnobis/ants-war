@@ -32,6 +32,9 @@ Run the engine tests (no Redux needed, they use a mock VM):
 Watch a replay: open `viewer/index.html` in a browser and pick the `.jsonl` file, or load
 `index.html?replay=<url>`.
 
+`examples/forager-vs-raider.jsonl` is a real match (seed `1234`, forager wins at tick 474), produced by
+the command above on a Redux build of the `runslice` branch.
+
 ## Writing a colony
 
 A colony is one freestanding C program, compiled with `sdk/ants.h`, `sdk/crt0.s` and the linker

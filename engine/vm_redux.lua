@@ -81,6 +81,9 @@ function V.new(config, world)
   if not pcall(function() return self.regs.cycle end) then
     error("engine error: psxRegisters.cycle is not exposed by this Redux", 0)
   end
+  -- psxRegisters has a const member (rawPC), so LuaJIT refuses the struct pointer as an ffi.copy
+  -- destination; the register swap goes through a byte view of the same memory.
+  self.regs_bytes = ffi.cast("uint8_t*", self.regs)
   -- BEV vectors land in the ROM, which must be zero-filled (no BIOS code may run).
   ffi.fill(PCSX.getRomPtr(), ROM_SIZE)
   self.ctx = {}
@@ -167,7 +170,7 @@ end
 local function swap_in(self, c)
   ffi.copy(self.mem, c.ram, R.ram_size)
   ffi.copy(self.spad, c.spad, R.spad_size)
-  ffi.copy(self.regs, c.regs, REG_BYTES)
+  ffi.copy(self.regs_bytes, c.regs, REG_BYTES)
   self.regs.pc = c.pc          -- goes through setPC, which drops any pending branch
   PCSX.invalidateCache()       -- the instruction cache starts empty every turn
   self.loaded = c

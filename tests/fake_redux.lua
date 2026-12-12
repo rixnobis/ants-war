@@ -7,16 +7,24 @@ local defined = false
 local function cdef()
   if defined then return end
   defined = true
+  -- Mirrors Redux's src/core/pcsxffi.lua. rawPC is const there, which makes a psxRegisters* invalid as
+  -- an ffi.copy or ffi.fill destination; pc is written through setPC.
   ffi.cdef [[
   typedef union { struct { uint32_t r0, at, v0, v1, a0, a1, a2, a3, t0, t1, t2, t3, t4, t5, t6, t7,
     s0, s1, s2, s3, s4, s5, s6, s7, t8, t9, k0, k1, gp, sp, s8, ra, lo, hi; } n; uint32_t r[34]; } fake_gpr;
   typedef union { uint32_t r[32]; } fake_cp0;
   typedef union { uint32_t r[32]; } fake_cp2;
-  typedef struct { fake_gpr GPR; fake_cp0 CP0; fake_cp2 CP2D; fake_cp2 CP2C; uint32_t rawPC; uint64_t cycle; } psxRegisters;
+  typedef struct { fake_gpr GPR; fake_cp0 CP0; fake_cp2 CP2D; fake_cp2 CP2C; const uint32_t rawPC;
+    uint32_t code; uint64_t cycle; uint64_t previousCycles; uint32_t scheduleMask; bool spuInterrupt;
+    uint64_t scheduleTargets[32]; uint64_t lowestTarget; uint64_t muldivReady; uint64_t gteReady;
+    uint8_t iCacheAddr[0x1000]; uint8_t iCacheCode[0x1000]; } psxRegisters;
   ]]
   ffi.metatype("psxRegisters", {
     __index = function(r, k) if k == "pc" then return r.rawPC end error("no member " .. tostring(k)) end,
-    __newindex = function(r, k, v) if k == "pc" then r.rawPC = v else error("no member " .. tostring(k)) end end,
+    __newindex = function(r, k, v)
+      if k ~= "pc" then error("no member " .. tostring(k)) end
+      ffi.cast("uint32_t*", ffi.cast("uint8_t*", r) + ffi.offsetof("psxRegisters", "rawPC"))[0] = v
+    end,
   })
 end
 
@@ -36,8 +44,11 @@ function F.new(opts)
   opts = opts or {}
   local f = {
     mem = ffi.new("uint8_t[?]", 0x200000), spad = ffi.new("uint8_t[?]", 1024),
-    rom = ffi.new("uint8_t[?]", 0x80000), regs = ffi.new("psxRegisters"), stopped = false, slices = 0,
+    rom = ffi.new("uint8_t[?]", 0x80000), regs_buf = ffi.new("uint8_t[?]", ffi.sizeof("psxRegisters")),
+    stopped = false, slices = 0,
   }
+  -- Redux hands out a pointer into the emulator, never a struct value.
+  f.regs = ffi.cast("psxRegisters*", f.regs_buf)
   ffi.fill(f.rom, 0x80000, 0xaa)
   local P
   P = {
