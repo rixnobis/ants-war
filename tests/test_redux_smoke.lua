@@ -4,6 +4,18 @@ local ffi = require("ffi")
 local Fake = require("fake_redux")
 
 return function(T)
+  -- Real Redux declares rawPC const and hands out a pointer; the first real match died on this in the
+  -- register swap, which the old fake (non-const rawPC, struct value) let through.
+  T.test("fake PCSX: psxRegisters* is not an ffi.copy destination, like Redux", function()
+    local fake = Fake.new {}
+    local regs = fake.PCSX.getRegisters()
+    local buf = ffi.new("uint8_t[16]")
+    T.ok(not pcall(ffi.copy, regs, buf, 16), "copy into psxRegisters* must fail")
+    T.ok(pcall(ffi.copy, ffi.cast("uint8_t*", regs), buf, 16), "copy through a byte view works")
+    regs.pc = 0x80010000
+    T.eq(regs.pc, 0x80010000, "pc written through the setPC path")
+  end)
+
   T.test("vm_redux (fake PCSX): boot state, swap, slots and a short match", function()
     local exe_gp, exe_sp = 0x80020000, 0x801fff00
     local exe = Fake.exe()
