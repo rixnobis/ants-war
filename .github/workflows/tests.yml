@@ -4,7 +4,7 @@ jobs:
   engine:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: sudo apt-get update && sudo apt-get install -y luajit
       - run: luajit tests/run.lua
       - run: sh tests/test_beacon_seed.sh
