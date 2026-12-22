@@ -17,6 +17,6 @@ community:
 	for c in community/*/; do $(MAKE) -C $$c || exit 1; done
 
 clean:
-	for c in $(COLONIES) guardian; do $(MAKE) -C colonies/$$c clean; done
+	for c in colonies/*/ community/*/ tests/idle; do $(MAKE) -C $$c clean; done
 
 .PHONY: all all-colonies clean community guardian $(COLONIES)
