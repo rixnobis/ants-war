@@ -46,12 +46,12 @@ R.lifespan = 2000             -- a worker this many ticks old dies; Queens do no
 
 -- Winter: from this tick nothing regrows, and every upkeep is multiplied by 2, then by 3 after another
 -- winter_step ticks, and so on, so two colonies that leave each other alone cannot stall a match.
-R.winter = 6000
+R.winter = 4000
 R.winter_step = 1000
 
 -- Queen (fixed stats). Self reports points: speed 8 is not 16 + 8k, so it reports 0.
 R.queen = {
-  cycles = 20000, speed = 16, strength = 5, bite = 16, hp = 400, sense = 2048, upkeep = 4,
+  cycles = 20000, speed = 16, strength = 5, bite = 16, hp = 400, sense = 2048, upkeep = 10,
   crop_max = 0xffffffff,
   points = { brain = 18, speed = 0, strength = 5, stamina = 30, sense = 4 },
   start_store = 10000,       -- chosen
@@ -87,7 +87,7 @@ R.watchdog_cost = 50
 -- of the colony's own; "wild" ones lie anywhere. All counts are per colony.
 R.food = {
   rich_calories = 3000,
-  lean_cap = 600, lean_regrow_period = 2, lean_regrow_amount = 1,
+  lean_cap = 1200, lean_regrow_period = 2, lean_regrow_amount = 4,
   home_rich = 5, home_lean = 7, home_min = 3072, home_max = 12288,
   wild_rich = 3, wild_lean = 5, wild_range = 30720,
 }

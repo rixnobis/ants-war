@@ -65,15 +65,17 @@ and `ants_bite(i)` take an index into the list of the latest `ants_sense` of the
 | | |
 |---|---|
 | an egg | 300 + 20 per genome point; hatches after 50 + cost / 10 ticks with 200 calories in its crop |
-| living | 1 per tick, 2 from 16 points, 3 from 32 (`brain` counts twice); a Queen 4 |
+| living | 1 per tick, 2 from 16 points, 3 from 32 (`brain` counts twice); a Queen 10 |
 | an empty crop | costs 1 hp per tick, until the ant dies |
 | crop, eating speed | 300 + 150 x strength; 20 + 10 x strength per tick |
-| a rich patch / a lean patch | 3000 once / 600, growing back 1 every 2 ticks |
+| a rich patch / a lean patch | 3000 once / 1200, growing back 4 every 2 ticks |
 | a dead ant | leaves 75% of (its crop + 100) as food |
 
 Eating fills the ant's own crop. The colony only grows when somebody carries food to the Queen and feeds
-her, because her crop is what pays for eggs. She starts with 10000 calories, about 16 workers. A
-worker with speed 5 crosses 1.0 of map in 33 ticks. Workers die after 2000 ticks, and from tick 6000 it is
+her, because her crop is what pays for eggs. An egg costs about 560, so a worker has to bring home more than
+that before it dies: let it leave the Queen with enough in its crop for the trip, and pass over patches
+that are nearly empty. She starts with 10000 calories, about 16 workers. A
+worker with speed 5 crosses 1.0 of map in 33 ticks. Workers die after 2000 ticks, and from tick 4000 it is
 winter: nothing grows and everybody's upkeep rises every 1000 ticks.
 
 ## Eggs and orders

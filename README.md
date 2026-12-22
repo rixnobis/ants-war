@@ -25,7 +25,7 @@ You need a `mipsel-none-elf` GCC, Python 3, and a
         colonies/forager/forager.ps-exe colonies/raider/raider.ps-exe
 
 Watch it: open `viewer/index.html` in a browser and drop the replay on it, or load
-`index.html?replay=<url>`. `examples/` has a few matches ready to watch. `tools/record.mjs` turns a replay
+`index.html?replay=<url>`. `examples/` has a match ready to watch. `tools/record.mjs` turns a replay
 into a video (needs Node 22, Chromium and ffmpeg).
 
 Many matches and a table:

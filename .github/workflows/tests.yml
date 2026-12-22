@@ -44,3 +44,8 @@ jobs:
           test "$(grep -c '^replay sha256=' out.txt)" = 3
           test "$(grep '^replay sha256=' out.txt | sort -u | wc -l)" = 1
       - run: tools/tournament.py --games 2 -j 2 colonies/forager colonies/raider colonies/scout colonies/guardian
+      - name: A colony that does nothing beats no sample
+        run: |
+          tools/tournament.py --against --games 4 -j 2 --out idle tests/idle colonies/forager colonies/raider colonies/scout colonies/guardian
+          test "$(wc -l < idle/results.jsonl)" = 16
+          ! grep '"winner": "idle"' idle/results.jsonl

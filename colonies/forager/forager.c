@@ -31,7 +31,7 @@ static void queen_turn(void) {
     static const ants_genome worker = {.brain = 2, .speed = 5, .strength = 3, .stamina = 1, .sense = 2};
 
     /* Keep a reserve: she eats too, and starves without it. */
-    if (me.store > 1500 && me.tick >= laid + 12) {
+    if (me.store > 2500 && me.tick >= laid + 12) {
         orders *o = (orders *)stamp;
         o->type_id = ORDERS->type_id;
         o->home_x = me.x;
@@ -69,7 +69,7 @@ static void haul(int n) {
     for (i = 0; i < n; i++) {
         if (seen[i].kind == ANTS_SEEN_ANT && seen[i].level == ANTS_LEVEL_QUEEN && ants_near(seen[i].dx, seen[i].dy)) {
             /* Keep enough for the way back out. Calories fed to a Queen lose nothing. */
-            if (me.crop > 150) ants_feed(i, me.crop - 150);
+            if (me.crop > 350) ants_feed(i, me.crop - 350);
             return;
         }
     }
@@ -82,14 +82,14 @@ static void worker_turn(void) {
     int n = ants_sense(seen, 32), i;
 
     if (me.crop + 50 >= me.crop_max) hauling = 1;
-    if (me.crop <= 150) hauling = 0;
+    if (me.crop <= 350) hauling = 0;
     if (hauling) {
         haul(n);
         return;
     }
 
     for (i = 0; i < n; i++) {
-        if (seen[i].kind != ANTS_SEEN_FOOD || seen[i].amount < 20) continue;
+        if (seen[i].kind != ANTS_SEEN_FOOD || seen[i].amount < 100) continue;
         food_known = 1;
         food_x = me.x + seen[i].dx;
         food_y = me.y + seen[i].dy;
@@ -108,7 +108,7 @@ static void worker_turn(void) {
             return;
         }
         food_known = 0;
-        if (me.crop > 250) hauling = 1;
+        if (me.crop > 500) hauling = 1;
     }
 
     n = ants_listen(heard, 16);
