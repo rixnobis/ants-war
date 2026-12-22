@@ -85,6 +85,21 @@
 
   // ---------------------------------------------------------------- parsing
   // Parses the whole text once. Returns { header, ticks[], result, colonies, series, marks, index }.
+  // A replay may come from a stranger, and the panels build HTML from it. Names and seeds are free text and
+  // are escaped where they are shown. Everything else is a number or a plain word, so a string with any
+  // other character in it anywhere outside the header becomes "?" here, before anything can show it.
+  function checked(o) {
+    if (o && o.colonies) {
+      o.colonies.forEach(function (c) { c.type_id = Number(c.type_id) || 0; });
+      return o;
+    }
+    return (function walk(v) {
+      if (typeof v === "string") return /^[\w ,.\-]*$/.test(v) ? v : "?";
+      if (v && typeof v === "object") for (var k in v) v[k] = walk(v[k]);
+      return v;
+    })(o);
+  }
+
   function parseReplay(text) {
     var header = null, result = null, errors = [];
     var pos = 0, n = text.length, lineNo = 0;
@@ -127,7 +142,7 @@
       pos = e + 1; lineNo++;
       if (str.length === 0 || str === "\r") continue;
       var o;
-      try { o = JSON.parse(str); } catch (err) { errors.push("line " + lineNo + ": " + err.message); continue; }
+      try { o = checked(JSON.parse(str)); } catch (err) { errors.push("line " + lineNo + ": " + err.message); continue; }
       if (o.colonies && !header) {
         header = o;
         ncol = header.colonies.length;

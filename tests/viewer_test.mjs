@@ -42,19 +42,20 @@ for (const path of process.argv.slice(2)) {
   }
 }
 
-// A lean patch eaten bare comes back; a rich one does not; strange field values survive parsing intact
-// (the viewer escapes them at the HTML sinks, which a headless parse test cannot exercise).
+// A lean patch eaten bare comes back; a rich one does not; names and seeds are kept as they are,
+// and markup in any field that should be a number or a word is gone.
 {
   const odd = "O'Brien & <b>a</b>";
   const R = parseReplay([
     { format: 2, rules: "v0", seed: odd, colonies: [{ name: odd, sha256: "", type_id: 7 }] },
     { t: 1, food: [[1, 50, 0, 0, 1], [2, 50, 9, 9, 2]] },
     { t: 2, food: [[1, 0], [2, 0]] },
-    { t: 3, food: [[2, 1]] },
-    { result: { outcome: "win", reason: "", colony: 1, type_id: 7, tick: 3, score: [{ alive: 1 }] } },
+    { t: 3, food: [[2, 1]], ev: [["eat", odd, odd, odd], [odd, 1]] },
+    { result: { outcome: odd, reason: odd, colony: 1, type_id: odd, tick: odd, score: [{ alive: odd }] } },
   ].map((o) => JSON.stringify(o)).join("\n"));
   check(R.ticks[1].food.length === 0, "both patches are empty at tick 2");
   check(JSON.stringify(R.ticks[2].food.map((f) => f[0])) === "[2]", "the lean patch is back at tick 3");
   check(R.header.seed === odd && R.header.colonies[0].name === odd, "seed and name preserved verbatim");
+  check(!/[<>]/.test(JSON.stringify([R.ticks, R.result])), "markup got past the parser");
 }
 process.exit(failures ? 1 : 0);

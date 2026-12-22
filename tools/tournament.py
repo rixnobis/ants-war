@@ -61,7 +61,7 @@ def play(args, seats, seed, tag):
         text = f"no result after {args.timeout} s"
     m = re.search(r"^result outcome=(\w+) colony=(\d+) type_id=(\d+) tick=(\d+) reason=(.*?)\s*$", text, re.M)
     if not m:
-        return {"tag": tag, "seed": seed, "seats": [n for n, _ in seats], "error": text.strip()[-2000:]}
+        return {"tag": tag, "seed": seed, "seats": [n for n, _ in seats], "error": text.strip()[-2000:] or f"run-match.sh stopped with status {p.returncode} and no output"}
     score = re.search(r"^score (.*)$", text, re.M)
     sha = re.search(r"^replay sha256=(\w+)", text, re.M)
     seat = int(m[2])
