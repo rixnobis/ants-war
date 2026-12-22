@@ -95,8 +95,8 @@ tells you which ant is a friend, until somebody copies the password.
 
 ## Four colonies to read
 
-`colonies/forager` hauls food and is the one to start from. `raider` adds soldiers that go for the other
-Queen. `scout` lives on pheromone trails. `guardian` is C++ with
+`colonies/forager` hauls food and is the one to start from. `raider` sends scouts to
+find the other nest and soldiers to kill its Queen. `scout` lives on pheromone trails. `guardian` is C++ with
 [psyqo](https://github.com/pcsx-redux/nugget)'s fixed-point vectors, and guards that tell friends by a
 password; build it with `make NUGGET=/path/to/nugget guardian`.
 

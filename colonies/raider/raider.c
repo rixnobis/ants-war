@@ -1,13 +1,14 @@
-/* Raider: a short economy, a look around, then soldiers.
+/* Raider: workers, scouts, then soldiers.
  *
- * Nobody knows where the other nest is. Workers haul food as in the forager, and one that comes across a
- * strange Queen remembers the place and shouts it to our Queen when it gets home. From then on every other
- * egg is a soldier: fast, strong and expensive, with that place in its orders. A soldier begs the Queen for
- * a full crop, walks there and bites the enemy Queen until one of them is dead. A colony without a Queen
- * lays no more eggs, and its workers starve four times as fast. */
+ * Nobody knows where the other nest is, only that nests lie in the middle of the map and far from each
+ * other. Three of the first eggs are scouts: fast ants with good eyes that walk a grid of the places where a
+ * nest can be. The one that sees a strange Queen goes home and shouts where she is. From then on every
+ * other egg is a soldier with that place in its orders. A soldier begs the Queen for a full crop, walks
+ * there and bites the enemy Queen until one of them is dead. A colony without a Queen lays no more eggs,
+ * and its workers starve four times as fast. */
 #include "ants.h"
 
-enum { WORKER, SOLDIER };
+enum { WORKER, SCOUT, SOLDIER };
 
 typedef struct {
     uint32_t type_id;
@@ -46,7 +47,8 @@ static void queen_turn(void) {
     static uint8_t stamp[1024] __attribute__((aligned(4)));
     static uint32_t serial, laid;
     static const ants_genome worker = {.brain = 2, .speed = 5, .strength = 3, .stamina = 1, .sense = 2};
-    static const ants_genome soldier = {.brain = 1, .speed = 10, .strength = 9, .stamina = 7, .sense = 3};
+    static const ants_genome scout = {.brain = 1, .speed = 14, .strength = 1, .stamina = 2, .sense = 12};
+    static const ants_genome soldier = {.brain = 1, .speed = 8, .strength = 15, .stamina = 5, .sense = 1};
     static int enemy_known, enemy_x, enemy_y;
     int n = ants_listen(heard, 16), seen_n, i, j;
     int is_soldier = enemy_known && serial >= 8 && serial % 2 == 0;
@@ -67,8 +69,8 @@ static void queen_turn(void) {
         o->enemy_x = enemy_x;
         o->enemy_y = enemy_y;
         o->serial = ++serial;
-        o->role = is_soldier ? SOLDIER : WORKER;
-        ants_lay(is_soldier ? &soldier : &worker, stamp);
+        o->role = is_soldier ? SOLDIER : serial >= 3 && serial <= 5 ? SCOUT : WORKER;
+        ants_lay(o->role == SOLDIER ? &soldier : o->role == SCOUT ? &scout : &worker, stamp);
         laid = me.tick;
     }
 
@@ -86,27 +88,74 @@ static void queen_turn(void) {
     }
 }
 
+/* Home, or wherever the Queen is close enough to hear. Returns 1 once she has been told. */
+static int report(int x, int y) {
+    message m = {word(FOUND), (int16_t)x, (int16_t)y};
+    int dx = ORDERS->home_x - me.x, dy = ORDERS->home_y - me.y;
+    if (dx > -2048 && dx < 2048 && dy > -2048 && dy < 2048) {
+        ants_shout(&m, sizeof m);
+        return 1;
+    }
+    ants_move(dx, dy);
+    return 0;
+}
+
+/* A strange Queen in sight? Then remember where. */
+static int enemy_known, enemy_x, enemy_y;
+static void look_for_enemy(int n) {
+    int i = find(n, ANTS_SEEN_ANT, ANTS_LEVEL_QUEEN);
+    if (i < 0 || ants_near(me.x + seen[i].dx - ORDERS->home_x, me.y + seen[i].dy - ORDERS->home_y)) return;
+    enemy_known = 1;
+    enemy_x = me.x + seen[i].dx;
+    enemy_y = me.y + seen[i].dy;
+}
+
+/* Walk a grid of 7 by 7 points, 1.5 apart, over the area where nests can be (4.5 around the centre). Points
+ * within 5.5 of home are left out, because no nest is that close to another. */
+static void scout_turn(int n) {
+    static int at = -1, told, left, eating;
+    int i;
+
+    look_for_enemy(n);
+    if (me.crop < 210) eating = 1;
+    if (me.crop > 400) eating = 0;
+    if (eating) {
+        i = find(n, ANTS_SEEN_FOOD, 0);
+        if (i >= 0 && seen[i].amount >= 20) {
+            if (ants_near(seen[i].dx, seen[i].dy)) ants_eat(i);
+            ants_move(seen[i].dx, seen[i].dy);
+            return;
+        }
+    }
+    if (enemy_known && !told) {
+        told = report(enemy_x, enemy_y);
+        return;
+    }
+    if (at < 0) at = ORDERS->serial * 16 % 49; /* the scouts start on different parts of the grid */
+    for (left = 49; left > 0; left--) {
+        int row = at / 7, col = row & 1 ? 6 - at % 7 : at % 7;
+        int x = (col - 3) * 6144, y = (row - 3) * 6144;
+        int hx = (x - ORDERS->home_x) / 64, hy = (y - ORDERS->home_y) / 64;
+        if (hx * hx + hy * hy >= 352 * 352 && !ants_near(x - me.x, y - me.y)) {
+            go(x, y);
+            return;
+        }
+        at = (at + 1) % 49;
+    }
+}
+
 static void worker_turn(int n) {
     static int hauling, food_known, food_x, food_y, target_known, target_x, target_y;
-    static int enemy_known, enemy_x, enemy_y;
-    int i = find(n, ANTS_SEEN_ANT, ANTS_LEVEL_QUEEN);
+    int i;
 
-    if (i >= 0 && !ants_near(me.x + seen[i].dx - ORDERS->home_x, me.y + seen[i].dy - ORDERS->home_y)) {
-        enemy_known = 1;
-        enemy_x = me.x + seen[i].dx;
-        enemy_y = me.y + seen[i].dy;
-    }
-
+    look_for_enemy(n);
     if (me.crop + 50 >= me.crop_max) hauling = 1;
     if (me.crop <= 150) hauling = 0;
     if (hauling) {
         i = find(n, ANTS_SEEN_ANT, ANTS_LEVEL_QUEEN);
         if (i >= 0 && ants_near(seen[i].dx, seen[i].dy)) {
             if (me.crop > 150) ants_feed(i, me.crop - 150);
-            if (enemy_known) {
-                message m = {word(FOUND), (int16_t)enemy_x, (int16_t)enemy_y};
-                ants_shout(&m, sizeof m);
-            }
+            if (enemy_known) report(enemy_x, enemy_y);
         } else {
             go(ORDERS->home_x, ORDERS->home_y);
         }
@@ -189,6 +238,8 @@ int main(void) {
         ants_set_type(ORDERS->type_id);
         if (me.level == ANTS_LEVEL_QUEEN) {
             queen_turn();
+        } else if (ORDERS->role == SCOUT) {
+            scout_turn(ants_sense(seen, 32));
         } else if (ORDERS->role == SOLDIER) {
             soldier_turn(ants_sense(seen, 32));
         } else {

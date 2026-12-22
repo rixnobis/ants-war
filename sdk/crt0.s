@@ -1,19 +1,11 @@
-/* Ant startup: clears .bss, plants the exception vector, runs C++ constructors, calls main. */
+/* Ant startup. The engine zeroes RAM before it loads the executable, at a hatching and at a watchdog reset,
+ * so .bss is already clear and an ant does not spend its first turn on it. This plants the exception vector, runs C++ constructors, calls main. */
     .set noreorder
     .set noat
     .section .text.start, "ax", @progbits
     .global _start
     .type _start, @function
 _start:
-    la      $t0, __bss_start
-    la      $t1, __bss_end
-1:
-    beq     $t0, $t1, 2f
-    nop
-    sw      $zero, 0($t0)
-    b       1b
-    addiu   $t0, $t0, 4
-2:
     /* An exception lands at 0x80000080. Jump from there to ants_exception_entry. */
     la      $t0, ants_vector
     lui     $t1, 0x8000

@@ -44,8 +44,8 @@ bool closerThan(Fixed d) {
 
 uint32_t password() { return (orders.typeId ^ 0x47554152u) * 2654435761u; }
 
-// The password comes in three meanings: here I am, I am hungry, and the Queen is under attack.
-enum Word : uint32_t { Here, Hungry, Alarm };
+// The password comes in two meanings: here I am, and the Queen is under attack.
+enum Word : uint32_t { Here, Alarm };
 void shout(Word w) {
     const uint32_t word = password() + w;
     ants_shout(&word, sizeof word);
@@ -121,18 +121,10 @@ void queenTurn() {
     lastHp = me.hp;
     if (attacked || isRoundTick()) shout(attacked ? Alarm : Here);
 
-    // She has jaws too: bite the stranger that stands on her, and feed a guard that begs.
+    // She has jaws too: bite the stranger that stands on her.
     const int n = ants_sense(seen, 32), m = ants_listen(heard, 16);
     const int enemy = stranger.find(n, m);
     if (enemy >= 0 && ants_near(seen[enemy].dx, seen[enemy].dy)) ants_bite(enemy);
-    for (int k = 0; k < m && me.store > 900; k++) {
-        if (wordAt(k) != Hungry) continue;
-        for (int i = 0; i < n && ants_near(seen[i].dx, seen[i].dy); i++) {
-            if (seen[i].kind != ANTS_SEEN_ANT || seen[i].dx != heard[k].dx || seen[i].dy != heard[k].dy) continue;
-            ants_feed(i, 400);
-            return;
-        }
-    }
 }
 
 // Walk a circle of radius 0.25 around the nest: a step along the tangent, plus one in or out to correct.
@@ -156,8 +148,6 @@ void guardTurn(int n) {
     }
     const bool alarm = me.tick < alarmUntil;
 
-    if (isRoundTick()) shout(Here);
-
     const int enemy = stranger.find(n, m);
     if (enemy >= 0) {
         if (ants_near(seen[enemy].dx, seen[enemy].dy)) ants_bite(enemy);
@@ -165,9 +155,7 @@ void guardTurn(int n) {
         return;
     }
 
-    // On an alarm, or hungry: go to the Queen. She feeds whoever begs while standing next to her.
-    if (alarm || me.crop < 250) {
-        if (!alarm && !isRoundTick() && near(home())) shout(Hungry);
+    if (alarm) {
         go(home());
         return;
     }
@@ -177,10 +165,6 @@ void guardTurn(int n) {
 void workerTurn(int n) {
     static bool hauling, foodKnown, targetKnown;
     static int foodX, foodY, targetX, targetY;
-
-    // The password, but only where the guards are: a shout costs a calorie. A square root costs a good part
-    // of a worker's turn, so this distance is the larger of the two axes instead.
-    if (isRoundTick() && closerThan(1.5_fp)) shout(Here);
 
     if (me.crop + 50 >= me.crop_max) hauling = true;
     if (me.crop <= 150) hauling = false;
@@ -229,10 +213,19 @@ int main() {
         ants_kick();
         ants_self_get(&me);
         ants_set_type(orders.typeId);
+        // The password comes before anything that costs much, because a turn can run out of cycles, and an ant
+        // that stays silent gets bitten. Far from the nest nobody checks, and a shout costs a calorie. A square
+        // root would cost a good part of a worker's turn, so closerThan compares the axes one by one.
+        if (isRoundTick() && me.level != ANTS_LEVEL_QUEEN && closerThan(1.5_fp)) shout(Here);
         if (me.level == ANTS_LEVEL_QUEEN) {
             queenTurn();
         } else if (orders.role == Guard) {
-            guardTurn(ants_sense(seen, 32));
+            // Nobody feeds a guard. When it gets hungry it goes foraging, load for the Queen included.
+            static bool hungry;
+            if (me.crop < 200) hungry = true;
+            if (me.crop > 900) hungry = false;
+            const int n = ants_sense(seen, 32);
+            hungry ? workerTurn(n) : guardTurn(n);
         } else {
             workerTurn(ants_sense(seen, 32));
         }

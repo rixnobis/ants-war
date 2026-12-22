@@ -4,7 +4,8 @@
 //       [--width 960] [--height 800] [--fps 30] [--gif 15] [--gifwidth 800] [--chromium path]
 //
 // --step is in ticks per frame and may be a fraction (0.25 is slow motion). --gif also writes a GIF at that
-// many frames per second. --still <tick> writes one PNG to --out instead. $CHROMIUM works for --chromium.
+// many frames per second. --bare records the map without the panels.
+// --still <tick> writes one PNG to --out instead. $CHROMIUM works for --chromium.
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
@@ -94,7 +95,7 @@ async function evalJs(expression) {
 
 await cmd("Page.enable");
 await cmd("Runtime.enable");
-const url = `${base}/viewer/index.html?replay=${base}/_replay`;
+const url = `${base}/viewer/index.html?replay=${base}/_replay${A.bare ? "&bare" : ""}`;
 await cmd("Page.navigate", { url });
 // Wait for the replay to parse (the viewer exposes window.__viewer).
 let ticks = 0;
