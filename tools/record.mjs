@@ -59,7 +59,11 @@ async function closeBrowser() {
     await ended;
   }
   server.close();
-  await rm(profile, { recursive: true, force: true });
+  // The browser's helpers outlive it by a moment and can put the directory back.
+  for (let i = 0; i < 20 && existsSync(profile); i++) {
+    await rm(profile, { recursive: true, force: true, maxRetries: 5 });
+    await new Promise((r) => setTimeout(r, 100));
+  }
 }
 // Whatever fails before the first frame, the browser and its profile go away.
 async function starting(step) {
@@ -143,7 +147,7 @@ if (A.still) {
 }
 
 const from = (+A.from || 1) - 1, to = Math.min(ticks, +A.to || ticks) - 1;
-const frameDir = await mkdtemp(join(tmpdir(), "ants-frames-"));
+const frameDir = await starting(mkdtemp(join(tmpdir(), "ants-frames-")));
 let f = 0;
 const next = () => join(frameDir, `f${String(f++).padStart(5, "0")}.png`);
 try {
