@@ -411,7 +411,7 @@ print("result outcome=draw colony=0 type_id=0 tick=0 reason=stub")
     local lines = {}
     for l in slurp(dump):gmatch("[^\n]+") do lines[#lines + 1] = l end
     T.eq(lines[1], hex(NASTY), "seed")
-    T.eq(lines[2], hex(NASTY .. "out"), "out")
+    T.ok(lines[2]:match("72" .. "65706c61792e6a736f6e6c$"), "engine out is the private replay path")  -- ...replay.jsonl
     local base = exe_name:match("[^/]*$"):gsub("%.ps%-exe$", "")
     T.eq(lines[3], hex(base), "colony name")
     T.eq(lines[4], hex(exe_name), "exe path")
