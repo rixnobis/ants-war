@@ -365,6 +365,7 @@
         e.base = off;
       }
       var cx = cv.getContext("2d");
+      cx.clearRect(0, 0, e.w, e.h);
       cx.drawImage(e.base, 0, 0);
       var x = T > 1 ? cur / (T - 1) * e.w : 0;
       cx.strokeStyle = "#ffffff"; cx.lineWidth = 1; cx.beginPath(); cx.moveTo(x + .5, 0); cx.lineTo(x + .5, e.h); cx.stroke();
