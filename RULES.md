@@ -114,7 +114,9 @@ crop cap. Her crop IS the nest store.
 - **Upkeep**, every tick, from the crop: 1 + (2 x brain + speed + strength + stamina + sense)
   / 16, rounded down; the Queen pays 4. An ant that cannot pay it all pays what it has; with
   an empty crop it loses 1 hp per tick instead. Because of the rounding, points that weigh 15
-  in that sum cost nothing over a bare ant, and 31 costs the same as 16.
+  in that sum cost nothing over a bare ant, and 31 costs the same as 16. A worker whose nonzero type-ID
+  has no living Queen pays its upkeep four times over (an untyped worker does not), so a colony that
+  loses its Queen fades fast.
 - **Age.** A worker dies 2000 ticks after it hatched. Queens do not age.
 - **Costs per use**: bite 2, shout 1 + length / 8, mark 1. An action the ant cannot pay for
   does nothing.
@@ -122,7 +124,8 @@ crop cap. Her crop IS the nest store.
   crop space.
 - **Feeding** moves calories from the feeder's crop to the target's: 10% (rounded down) is
   lost, except into a Queen, which loses nothing (that is hauling food home).
-- **Biting** takes hp off an ant in contact, or destroys an egg in contact.
+- **Biting** takes hp off an ant in contact, or destroys an egg in contact. A Queen is armoured: a
+  worker's bite does a quarter of its damage to her (rounded up); her own bite is not reduced.
 - **Death.** An ant at 0 hp dies and leaves a food patch of 75% of (its crop + 100). A
   destroyed egg leaves 85% of what it cost. Neither regrows.
 
