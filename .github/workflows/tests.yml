@@ -11,3 +11,35 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: "20" }
       - run: node tests/viewer_test.mjs examples/forager-vs-raider.jsonl
+
+  # Real matches on the emulator: the samples build, a match reaches a result, and the replay is the same
+  # twice and whichever way the ants' memory is swapped.
+  match:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container: ghcr.io/grumpycoders/pcsx-redux-build:latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: pcsx-redux/nugget
+          path: nugget
+      - run: make all-colonies NUGGET="$PWD/nugget"
+      - name: PCSX-Redux dev build
+        run: |
+          curl -fsSL -o redux.zip https://distrib.app/pub/org/pcsx-redux/project/dev-linux-x64/latest
+          python3 -m zipfile -e redux.zip redux
+          chmod +x redux/*.AppImage
+          (cd redux && ./*.AppImage --appimage-extract > /dev/null)
+          echo "REDUX=$PWD/redux/squashfs-root/AppRun" >> "$GITHUB_ENV"
+      - name: The same replay three times
+        shell: bash
+        run: |
+          set -o pipefail
+          for swap in map map copy; do
+            tools/run-match.sh --seed ci --swap $swap --out m.jsonl \
+              colonies/scout/scout.ps-exe colonies/raider/raider.ps-exe | tee -a out.txt
+          done
+          test "$(grep -c '^replay sha256=' out.txt)" = 3
+          test "$(grep '^replay sha256=' out.txt | sort -u | wc -l)" = 1
+      - run: tools/tournament.py --games 2 -j 2 colonies/forager colonies/raider colonies/scout colonies/guardian
