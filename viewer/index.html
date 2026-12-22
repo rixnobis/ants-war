@@ -58,8 +58,6 @@
   </div>
   <div id="side">
     <div id="err"></div>
-    <h3>Header</h3>
-    <div id="header" class="mono">-</div>
     <h3>Result</h3>
     <div id="result" class="mono">-</div>
     <h3>Per-colony stats</h3>
@@ -69,6 +67,8 @@
     <h3>Events this tick</h3>
     <div id="filters"></div>
     <div id="log" class="mono"></div>
+    <h3>Match</h3>
+    <div id="header" class="mono">-</div>
   </div>
 </div>
 <script>
@@ -89,7 +89,7 @@
     var header = null, result = null, errors = [];
     var pos = 0, n = text.length, lineNo = 0;
     // Running state, materialised into a full snapshot per tick so the renderer stays simple.
-    var antById = new Map();      // id -> [id,colony,type,x,y,hp,crop,level,alive]
+    var antById = new Map();      // id -> [id,colony,type,x,y,hp,crop,level,alive,hp_max,strength,crop_max,heading]
     var upkeep = new Map();       // id -> upkeep, for the omitted-row rule
     var eggById = new Map();      // id -> [id,colony,x,y,hatch,cost]
     var foodById = new Map();     // id -> [id,x,y,cal]
@@ -99,7 +99,7 @@
     var seriesRows = { alive: [], held: [], acquired: [], spawned: [] };
     var marks = [];
 
-    function snapshot(t, ev) {
+    function snapshot(t, ev, up) {
       var ants = [], held = [], alive = [];
       for (var c = 0; c <= ncol; c++) { held.push(0); alive.push(0); }
       antById.forEach(function (a) {
@@ -110,7 +110,7 @@
       if (ants.length > maxAnts) maxAnts = ants.length;
       var eggs = []; eggById.forEach(function (e) { eggs.push(e.slice()); });
       var food = []; foodById.forEach(function (f) { if (f[3] > 0) food.push(f.slice()); });
-      ticks.push({ t: t, ants: ants, eggs: eggs, food: food, ev: ev });
+      ticks.push({ t: t, ants: ants, eggs: eggs, food: food, ev: ev, upkeep: up });
       for (var c2 = 1; c2 <= ncol; c2++) {
         seriesRows.alive[c2].push(alive[c2]);
         seriesRows.held[c2].push(held[c2]);
@@ -158,23 +158,23 @@
       for (var b = 0; b < born.length; b++) {
         var r = born[b];
         // [id,colony,level,x,y,hp,hp_max,crop,crop_max,upkeep,type,brain,speed,strength,stamina,sense]
-        antById.set(r[0], [r[0], r[1], r[10], r[3], r[4], r[5], r[7], r[2], 1]);
+        antById.set(r[0], [r[0], r[1], r[10], r[3], r[4], r[5], r[7], r[2], 1, r[6], r[13], r[8], r[0] * 2.4]);
         upkeep.set(r[0], r[9]); bornThisTick.add(r[0]);
       }
       var deltas = o.ants || [];
       // Carry forward: an omitted living ant lost exactly its upkeep from its crop.
       var listed = new Set(); for (var d0 = 0; d0 < deltas.length; d0++) listed.add(deltas[d0][0]);
       antById.forEach(function (a) {
-        if (!listed.has(a[0]) && !bornThisTick.has(a[0])) { a[6] = Math.max(0, a[6] - (upkeep.get(a[0]) || 0)); }
+        if (!listed.has(a[0]) && !bornThisTick.has(a[0])) { a[6] = Math.max(0, a[6] - (upkeep.get(a[0]) || 0) * (o.upkeep || 1)); }
       });
       for (var d = 0; d < deltas.length; d++) {
         var r2 = deltas[d], a2 = antById.get(r2[0]);
-        if (a2) { a2[3] = r2[1]; a2[4] = r2[2]; a2[5] = r2[3]; a2[6] = r2[4]; a2[2] = r2[5]; }
+        if (a2) { if (r2[1] !== a2[3] || r2[2] !== a2[4]) a2[12] = Math.atan2(r2[2] - a2[4], r2[1] - a2[3]); a2[3] = r2[1]; a2[4] = r2[2]; a2[5] = r2[3]; a2[6] = r2[4]; a2[2] = r2[5]; }
       }
       var fd = o.food || [];
       for (var f = 0; f < fd.length; f++) {
         var fr = fd[f], ex = foodById.get(fr[0]);
-        if (fr.length >= 5) foodById.set(fr[0], [fr[0], fr[2], fr[3], fr[1]]);     // new: [id,cal,x,y,kind]
+        if (fr.length >= 5) foodById.set(fr[0], [fr[0], fr[2], fr[3], fr[1], fr[4]]);     // new: [id,cal,x,y,kind]
         else if (ex) { ex[3] = fr[1]; if (fr[1] <= 0) foodById.delete(fr[0]); }    // change: [id,cal]
       }
       var ev = o.ev || [];
@@ -189,7 +189,7 @@
       }
       // spawned counts hatches credited to the mother's colony (via the egg's colony).
       for (var hi = 0; hi < ev.length; hi++) if (ev[hi][0] === "hatch") { var hb = antById.get(ev[hi][2]); if (hb && hb[1] >= 1 && hb[1] <= ncol) cumSp[hb[1]]++; }
-      snapshot(o.t, ev);
+      snapshot(o.t, ev, o.upkeep || 1);
     }
     if (!header) header = { rules: "?", seed: "?", colonies: [] };
     var T = ticks.length;
@@ -221,7 +221,9 @@
   // ---------------------------------------------------------------- state
   var R = null;            // parsed replay
   var cur = 0;             // current tick index
-  var playing = false, speed = 60, acc = 0, lastTs = 0;
+  var playing = false, speed = 30, acc = 0, lastTs = 0;
+  var shownTick = -1;
+  var frac = 0;            // how far between this tick and the next, for drawing
   var selected = null;     // { kind: 'ant'|'egg'|'food', id }
   var dirty = true;
   var hidden = {};         // event kinds hidden in the log
@@ -248,7 +250,7 @@
     var parsed;
     try { parsed = parseReplay(text); } catch (e) { setError("Parse failed: " + e.message); return; }
     if (!parsed.ticks.length) { setError("No tick lines found in " + label); return; }
-    R = parsed; cur = 0; playing = false; selected = null; $("play").textContent = "Play";
+    R = parsed; cur = 0; frac = 0; shownTick = -1; playing = false; selected = null; $("play").textContent = "Play";
     scrub.max = R.ticks.length - 1; scrub.value = 0;
     if (R.errors.length) setError("Skipped " + R.errors.length + " bad lines, first: " + R.errors[0]);
     buildHeader(); buildCharts(); buildFilters();
@@ -283,7 +285,7 @@
       $("result").innerHTML = "outcome: <b>" + esc(r.outcome) + "</b>" + (r.reason ? " (" + esc(r.reason) + ")" : "")
         + "<br>winner: " + esc(who) + (r.type_id ? " type-ID " + r.type_id : "") + "<br>at tick " + r.tick;
       if (r.score && r.score.length) {
-        var keys = ["alive", "held", "eaten", "laid", "hatched", "kills", "eggs_killed", "bitten", "starved", "faults"];
+        var keys = ["alive", "held", "eaten", "laid", "hatched", "kills", "eggs_killed", "bitten", "starved", "aged", "faults"];
         var html = "<table class=score><tr><td class=k></td>";
         h.colonies.forEach(function (c, i) { html += "<th><span class=sw style='background:" + colourOf(i + 1) + "'></span>" + esc(c.name) + "</th>"; });
         html += "</tr>";
@@ -392,17 +394,16 @@
   function setTick(i) {
     if (!R) return;
     i = Math.max(0, Math.min(R.ticks.length - 1, i | 0));
-    if (i === cur) return;
-    cur = i; dirty = true;
+    if (i === cur && !frac) return;
+    cur = i; frac = 0; dirty = true;
   }
 
   function antsById(t) {
     if (t._byId) return t._byId;
     var m = new Map();
     for (var i = 0; i < t.ants.length; i++) m.set(t.ants[i][0], t.ants[i]);
-    // only keep the index for the tick being looked at, to avoid holding 20000 maps
-    if (R._lastIdx && R._lastIdx !== t) R._lastIdx._byId = null;
-    R._lastIdx = t; t._byId = m;
+    if (R._older && R._older !== t) R._older._byId = null;
+    R._older = R._newer; R._newer = t; t._byId = m;
     return m;
   }
 
@@ -459,50 +460,132 @@
     }
     ctx.globalAlpha = 1;
 
-    // food, sized by calories (area proportional)
-    for (var f = 0; f < t.food.length; f++) {
-      var fd = t.food[f], rad = (2 + Math.sqrt(fd[3]) * 0.22) * dpr;
-      ctx.fillStyle = "rgba(102,187,106,0.35)"; ctx.strokeStyle = "#66bb6a";
+    // food, sized by calories (area proportional); what a death left is brown
+    var f, pulse = R.ticks[cur].t;
+    for (f = 0; f < t.food.length; f++) {
+      var fd = t.food[f], rad = (2 + Math.sqrt(fd[3]) * 0.24) * dpr, kind = fd[4] || 1;
+      ctx.fillStyle = kind === 3 ? "rgba(161,136,127,0.45)" : kind === 2 ? "rgba(174,213,129,0.30)" : "rgba(102,187,106,0.45)";
+      ctx.strokeStyle = kind === 3 ? "#8d6e63" : kind === 2 ? "#aed581" : "#66bb6a";
       ctx.beginPath(); ctx.arc(sx(fd[1]), sy(fd[2]), rad, 0, 6.2832); ctx.fill(); ctx.stroke();
     }
-    // eggs
+    // eggs fill up as they get close to hatching
     for (var e = 0; e < t.eggs.length; e++) {
-      var eg = t.eggs[e], ex = sx(eg[2]), ey = sy(eg[3]), er = 3.2 * dpr;
-      ctx.strokeStyle = colourOf(eg[1]); ctx.fillStyle = "#0c0d10"; ctx.lineWidth = 1.5 * dpr;
-      ctx.beginPath(); ctx.ellipse(ex, ey, er * .8, er, 0, 0, 6.2832); ctx.fill(); ctx.stroke();
+      var eg = t.eggs[e], ang = eg[0] * 2.4, ring = 13 * dpr;
+      var ex = sx(eg[2]) + Math.cos(ang) * ring, ey = sy(eg[3]) + Math.sin(ang) * ring, er = 3.4 * dpr;
+      var ripe = Math.max(0, Math.min(1, 1 - (eg[4] - t.t) / (50 + eg[5] / 10)));
+      ctx.strokeStyle = colourOf(eg[1]); ctx.fillStyle = colourOf(eg[1]); ctx.lineWidth = 1.2 * dpr;
+      ctx.globalAlpha = 0.15 + 0.6 * ripe;
+      ctx.beginPath(); ctx.ellipse(ex, ey, er * .75, er, ang, 0, 6.2832); ctx.fill();
+      ctx.globalAlpha = 1; ctx.stroke();
     }
     ctx.lineWidth = 1;
-    // ants: workers first, queens on top
+
+    // ants: workers first, queens on top. Between two ticks everything is drawn part of the way.
+    var next = frac > 0 && cur + 1 < R.ticks.length ? antsById(R.ticks[cur + 1]) : null;
+    var at = new Map();
     for (var pass = 0; pass < 2; pass++) {
       for (var a = 0; a < t.ants.length; a++) {
         var an = t.ants[a];
         if (!an[8]) continue;
         var q = an[7] >= 4;
         if ((pass === 1) !== q) continue;
-        var rr = (q ? 7 : 3) * dpr;
-        ctx.fillStyle = colourOf(an[1]);
-        ctx.beginPath(); ctx.arc(sx(an[3]), sy(an[4]), rr, 0, 6.2832); ctx.fill();
-        if (q) { ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.5 * dpr; ctx.stroke(); ctx.lineWidth = 1; }
+        var nx = next && next.get(an[0]), wx = an[3], wy = an[4];
+        if (nx) { wx += (nx[3] - wx) * frac; wy += (nx[4] - wy) * frac; }
+        var px = sx(wx), py = sy(wy);
+        at.set(an[0], [px, py]);
+        drawAnt(an, px, py, nx ? nx[12] : an[12], q, dpr, pulse + frac);
       }
     }
-    // shouts this tick: ring around the shouter
-    var by = null, evs = t.ev || [];
-    for (var v = 0; v < evs.length; v++) {
-      if (evs[v][0] !== "shout" && evs[v][0] !== "death") continue;
-      by = by || antsById(t);
-      var who = by.get(evs[v][1]);
-      if (evs[v][0] === "shout" && who) {
-        ctx.strokeStyle = "rgba(128,216,255,0.6)"; ctx.beginPath(); ctx.arc(sx(who[3]), sy(who[4]), 9 * dpr, 0, 6.2832); ctx.stroke();
-      } else if (evs[v][0] === "death") {
-        var dx = sx(evs[v][2]), dy = sy(evs[v][3]), d = 5 * dpr;
-        ctx.strokeStyle = "#ff5252"; ctx.beginPath(); ctx.moveTo(dx - d, dy - d); ctx.lineTo(dx + d, dy + d); ctx.moveTo(dx + d, dy - d); ctx.lineTo(dx - d, dy + d); ctx.stroke();
+
+    // what happened this tick: shouts spread, bites flash, the dead leave a cross that fades
+    var evs = t.ev || [], v;
+    for (v = 0; v < evs.length; v++) {
+      var ev = evs[v], who = at.get(ev[1]);
+      if (ev[0] === "shout" && who) {
+        ctx.strokeStyle = "rgba(200,230,255," + (0.35 * (1 - frac)) + ")";
+        ctx.beginPath(); ctx.arc(who[0], who[1], (7 + 12 * frac) * dpr, 0, 6.2832); ctx.stroke();
+      } else if (ev[0] === "bite" && who) {
+        var to = at.get(ev[2]) || who;
+        ctx.strokeStyle = "#ff1744"; ctx.lineWidth = 2 * dpr;
+        ctx.beginPath(); ctx.arc(to[0], to[1], (8 + 5 * frac) * dpr, 0, 6.2832); ctx.stroke(); ctx.lineWidth = 1;
       }
     }
+    for (var back = 0; back < 25 && cur - back >= 0; back++) {
+      var old = R.ticks[cur - back].ev || [];
+      for (v = 0; v < old.length; v++) {
+        if (old[v][0] !== "death") continue;
+        var dx = sx(old[v][2]), dy = sy(old[v][3]), d = 4 * dpr, killed = old[v][4] === "bite";
+        ctx.strokeStyle = killed ? "rgba(255,82,82," + (1 - back / 25) + ")" : "rgba(160,160,170," + 0.7 * (1 - back / 25) + ")";
+        ctx.lineWidth = (killed ? 2.5 : 1.2) * dpr;
+        ctx.beginPath(); ctx.moveTo(dx - d, dy - d); ctx.lineTo(dx + d, dy + d); ctx.moveTo(dx + d, dy - d); ctx.lineTo(dx - d, dy + d); ctx.stroke();
+        ctx.lineWidth = 1;
+      }
+    }
+    drawScoreboard(t, dpr);
     // selection
     var sp = selPos(t);
     if (sp) {
       ctx.strokeStyle = "#ffeb3b"; ctx.lineWidth = 2 * dpr;
       ctx.beginPath(); ctx.arc(sx(sp[0]), sy(sp[1]), 12 * dpr, 0, 6.2832); ctx.stroke(); ctx.lineWidth = 1;
+    }
+  }
+
+  // Three body parts and six legs, facing where it walks. Bigger when stronger; a load shows as a green
+  // speck in the jaws. A Queen has a ring that empties with her hp.
+  function drawAnt(an, x, y, dir, queen, dpr, time) {
+    var size = (queen ? 6.5 : 2.1 + 0.12 * Math.min(20, an[10] || 0)) * dpr, col = colourOf(an[1]);
+    ctx.save();
+    ctx.translate(x, y); ctx.rotate(dir || 0);
+    ctx.strokeStyle = col; ctx.lineWidth = Math.max(0.7, size * 0.22);
+    var swing = queen ? 0 : Math.sin(time * 1.3 + an[0]) * 0.35;
+    ctx.beginPath();
+    for (var k = -1; k <= 1; k++) {
+      var lx = k * size * 0.45, off = (k === 0 ? -swing : swing) * size;
+      ctx.moveTo(lx, 0); ctx.lineTo(lx + k * size * 0.5 + off, size * 1.15);
+      ctx.moveTo(lx, 0); ctx.lineTo(lx + k * size * 0.5 - off, -size * 1.15);
+    }
+    ctx.stroke();
+    ctx.fillStyle = col;
+    ctx.beginPath(); ctx.ellipse(-size * 1.05, 0, size * (queen ? 1.25 : 0.85), size * 0.62, 0, 0, 6.2832); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(0, 0, size * 0.5, size * 0.38, 0, 0, 6.2832); ctx.fill();
+    ctx.beginPath(); ctx.arc(size * 0.85, 0, size * 0.45, 0, 6.2832); ctx.fill();
+    if (!queen && an[11] && an[6] > an[11] / 2) {
+      ctx.fillStyle = "#c5e1a5"; ctx.beginPath(); ctx.arc(size * 1.55, 0, size * 0.45, 0, 6.2832); ctx.fill();
+    }
+    ctx.restore();
+    if (queen) {
+      var part = an[9] ? an[5] / an[9] : 1;
+      ctx.lineWidth = 2 * dpr; ctx.strokeStyle = "rgba(255,255,255,0.15)";
+      ctx.beginPath(); ctx.arc(x, y, 17 * dpr, 0, 6.2832); ctx.stroke();
+      ctx.strokeStyle = part > 0.5 ? "#ffffff" : part > 0.25 ? "#ffd54f" : "#ff5252";
+      ctx.beginPath(); ctx.arc(x, y, 17 * dpr, -1.5708, -1.5708 + 6.2832 * part); ctx.stroke(); ctx.lineWidth = 1;
+    }
+  }
+
+  // Names, ants and stores in the corner of the map, and the outcome once it is known.
+  function drawScoreboard(t, dpr) {
+    var x = view.x0 + 10 * dpr, y = view.y0 + 22 * dpr, c, line = 19 * dpr;
+    ctx.font = "600 " + 13 * dpr + "px system-ui, sans-serif"; ctx.textBaseline = "alphabetic";
+    ctx.fillStyle = "rgba(12,13,16,0.72)"; ctx.fillRect(view.x0 + 1, view.y0 + 1, 238 * dpr, line * R.ncol + 12 * dpr);
+    for (c = 1; c <= R.ncol; c++) {
+      var queen = null;
+      for (var i = 0; i < t.ants.length; i++) if (t.ants[i][8] && t.ants[i][7] >= 4 && t.ants[i][1] === c) queen = t.ants[i];
+      ctx.fillStyle = colourOf(c); ctx.fillText(colName(c).slice(0, 14), x, y);
+      ctx.fillStyle = "#d8dce2";
+      ctx.fillText(R.series.alive[c][cur] + " ants", x + 108 * dpr, y);
+      ctx.fillStyle = queen ? "#c5e1a5" : "#ff8a80"; ctx.fillText(queen ? queen[6] + "" : "no Queen", x + 168 * dpr, y);
+      y += line;
+    }
+    if (t.upkeep > 1) {
+      ctx.fillStyle = "#81d4fa"; ctx.textAlign = "right";
+      ctx.fillText("winter: upkeep x" + t.upkeep, view.x0 + MAP_SPAN * view.s - 10 * dpr, view.y0 + 22 * dpr); ctx.textAlign = "left";
+    }
+    if (R.result && cur === R.ticks.length - 1) {
+      var text = R.result.outcome === "win" ? colName(R.result.colony) + " wins" : "draw", cx = view.x0 + MAP_SPAN * view.s / 2, cy = view.y0 + MAP_SPAN * view.s / 2;
+      ctx.fillStyle = "rgba(12,13,16,0.8)"; ctx.fillRect(view.x0, cy - 42 * dpr, MAP_SPAN * view.s, 74 * dpr);
+      ctx.textAlign = "center"; ctx.font = "700 " + 34 * dpr + "px system-ui, sans-serif";
+      ctx.fillStyle = R.result.outcome === "win" ? colourOf(R.result.colony) : "#d8dce2"; ctx.fillText(text, cx, cy + 8 * dpr);
+      ctx.textAlign = "left";
     }
   }
 
@@ -638,10 +721,13 @@
           if (n !== cur) { cur = n; dirty = true; }
           if (cur >= R.ticks.length - 1) { playing = false; $("play").textContent = "Play"; }
         }
+        frac = playing && speed <= 60 ? acc : 0;
+        if (frac) dirty = true;
       }
       lastTs = ts;
     }
-    if (dirty) { dirty = false; render(); refreshPanels(); }
+    // The panels change once per tick, the map every frame.
+    if (dirty) { dirty = false; render(); if (cur !== shownTick || !frac) { shownTick = cur; refreshPanels(); } }
     requestAnimationFrame(frame);
   }
 
@@ -658,7 +744,7 @@
       setError("Could not load " + qs + ": " + e.message + (location.protocol === "file:" ? "\n(browsers often block fetch from file://; use the file picker or serve over http)" : ""));
     });
   }
-  window.__viewer = { get tick() { return cur; }, setTick: setTick, get replay() { return R; } };
+  window.__viewer = { get tick() { return cur; }, setTick: function (i, part) { setTick(i); frac = part || 0; dirty = true; }, get replay() { return R; } };
 })();
 </script>
 </body>

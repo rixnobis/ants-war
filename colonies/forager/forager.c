@@ -1,139 +1,139 @@
-/* Forager: a peaceful food economy. The Queen lays workers; workers haul
- * food home and feed the Queen. */
+/* Forager: a peaceful economy, and the colony to read first.
+ *
+ * The Queen turns her store into workers. A worker explores around the nest, fills its crop at the first
+ * food it finds, hauls it to the Queen, and goes back to the same place until that patch is empty. While
+ * it hauls it shouts where the food is, so workers that found nothing can go there too. */
 #include "ants.h"
+
+/* What the Queen writes in every egg. The hatchling finds it in its scratchpad. In a scrimmage the
+ * Queen's own scratchpad starts with the type-ID too, so the first field means the same to everyone. */
+typedef struct {
+    uint32_t type_id;
+    int16_t home_x, home_y;
+    uint32_t serial;
+} orders;
+#define ORDERS ((const orders *)ANTS_SCRATCHPAD)
+
+typedef struct {
+    uint8_t tag; /* 'F' */
+    uint8_t zero;
+    int16_t x, y; /* on the map */
+} food_shout;
 
 static ants_self me;
 static ants_seen seen[32];
-static ants_heard heard[16];
-static uint8_t stamp[1024] __attribute__((aligned(4)));
-static uint32_t rng_state;
-static int heading_dx, heading_dy, heading_ttl;
 
-static int iabs(int v) { return v < 0 ? -v : v; }
-
-static uint32_t rng(void) {
-    rng_state = rng_state * 1664525u + 1013904223u;
-    return rng_state >> 8;
-}
-
-static int in_contact(int dx, int dy) {
-    return (uint32_t)(dx * dx) + (uint32_t)(dy * dy) <= (uint32_t)(ANTS_CONTACT * ANTS_CONTACT);
-}
-
-/* Move toward (dx, dy), limited to the ant's top speed. */
-static void walk(int dx, int dy) {
-    int lim = 16 + 8 * me.speed;
-    int m = iabs(dx) > iabs(dy) ? iabs(dx) : iabs(dy);
-    if (m > lim) {
-        dx = dx * lim / m;
-        dy = dy * lim / m;
-    }
-    ants_move(dx, dy);
-}
-
-static void wander(void) {
-    if (heading_ttl <= 0) {
-        uint32_t r = rng();
-        int lim = 16 + 8 * me.speed;
-        heading_dx = (int)(r % 3) - 1;
-        heading_dy = (int)((r >> 4) % 3) - 1;
-        if (!heading_dx && !heading_dy) heading_dx = 1;
-        heading_dx *= lim;
-        heading_dy *= lim;
-        heading_ttl = 8 + (int)((r >> 8) & 15);
-    }
-    heading_ttl--;
-    ants_move(heading_dx, heading_dy);
-}
+static void go(int x, int y) { ants_move(x - me.x, y - me.y); }
 
 static void queen_turn(void) {
-    static uint32_t laid_tick;
-    ants_genome g = {2, 3, 3, 1, 2, 0, 0, 0};
-    /* The scrimmage engine writes the type-ID at scratchpad offset 0. */
-    ants_set_type(*(uint32_t *)ANTS_SCRATCHPAD);
-    if (me.store > 700 && me.tick - laid_tick >= 6) {
-        *(uint32_t *)stamp = *(uint32_t *)ANTS_SCRATCHPAD;
-        *(int16_t *)(stamp + 4) = me.x;
-        *(int16_t *)(stamp + 6) = me.y;
-        if (ants_lay(&g, stamp) == 0) laid_tick = me.tick;
+    static uint8_t stamp[1024] __attribute__((aligned(4)));
+    static uint32_t serial, laid;
+    static const ants_genome worker = {.brain = 2, .speed = 5, .strength = 3, .stamina = 1, .sense = 2};
+
+    /* Keep a reserve: she eats too, and starves without it. */
+    if (me.store > 1500 && me.tick >= laid + 12) {
+        orders *o = (orders *)stamp;
+        o->type_id = ORDERS->type_id;
+        o->home_x = me.x;
+        o->home_y = me.y;
+        o->serial = ++serial;
+        ants_lay(&worker, stamp);
+        laid = me.tick;
     }
 }
 
-static void worker_turn(void) {
-    uint32_t type_id = *(uint32_t *)ANTS_SCRATCHPAD;
-    int qx = *(int16_t *)(ANTS_SCRATCHPAD + 4) - me.x;
-    int qy = *(int16_t *)(ANTS_SCRATCHPAD + 6) - me.y;
-    int n, i, nearest_food = -1, queen = -1;
-    int full = me.crop * 4 >= me.crop_max * 3;
-    int fdx = 0, fdy = 0, have_target = 0;
+static int food_known, food_x, food_y;
+static int target_known, target_x, target_y;
 
-    ants_set_type(type_id);
-    n = ants_sense(seen, 32);
-    for (i = 0; i < n; i++) {
-        if (seen[i].kind == ANTS_SEEN_FOOD && nearest_food < 0) nearest_food = i;
-        if (seen[i].kind == ANTS_SEEN_ANT && seen[i].level == ANTS_LEVEL_QUEEN &&
-            in_contact(seen[i].dx, seen[i].dy) && queen < 0)
-            queen = i;
+static void explore(void) {
+    if (!target_known || ants_near(target_x - me.x, target_y - me.y)) {
+        /* Later broods look further out, because the patches near the nest are gone by then. */
+        int r = 3 * ANTS_ONE + (int)ORDERS->serial * (ANTS_ONE / 16);
+        target_x = ORDERS->home_x + ants_rand_range(-r, r);
+        target_y = ORDERS->home_y + ants_rand_range(-r, r);
+        /* Off the map we would push against the edge for ever. */
+        if (target_x < -32000 || target_x > 32000 || target_y < -32000 || target_y > 32000) {
+            target_x = target_y = 0;
+        }
+        target_known = 1;
     }
+    go(target_x, target_y);
+}
 
-    if (nearest_food >= 0) {
-        int8_t msg[6];
-        int dx = seen[nearest_food].dx, dy = seen[nearest_food].dy;
-        msg[0] = 'F';
-        msg[1] = 0;
-        *(int16_t *)(msg + 2) = (int16_t)dx;
-        *(int16_t *)(msg + 4) = (int16_t)dy;
-        ants_shout(msg, 6);
-        fdx = dx;
-        fdy = dy;
-        have_target = 1;
-        if (!full && me.crop < me.crop_max && in_contact(dx, dy)) {
-            ants_eat(nearest_food);
+static void haul(int n) {
+    int i;
+    if (food_known && (me.tick & 7) == 0) {
+        food_shout s = {'F', 0, (int16_t)food_x, (int16_t)food_y};
+        ants_shout(&s, sizeof s);
+    }
+    for (i = 0; i < n; i++) {
+        if (seen[i].kind == ANTS_SEEN_ANT && seen[i].level == ANTS_LEVEL_QUEEN && ants_near(seen[i].dx, seen[i].dy)) {
+            /* Keep enough for the way back out. Calories fed to a Queen lose nothing. */
+            if (me.crop > 150) ants_feed(i, me.crop - 150);
             return;
         }
     }
+    go(ORDERS->home_x, ORDERS->home_y);
+}
 
-    if (full) {
-        if (queen >= 0) {
-            ants_feed(queen, me.crop > 10 ? me.crop - 10 : me.crop);
+static void worker_turn(void) {
+    static ants_heard heard[16];
+    static int hauling;
+    int n = ants_sense(seen, 32), i;
+
+    if (me.crop + 50 >= me.crop_max) hauling = 1;
+    if (me.crop <= 150) hauling = 0;
+    if (hauling) {
+        haul(n);
+        return;
+    }
+
+    for (i = 0; i < n; i++) {
+        if (seen[i].kind != ANTS_SEEN_FOOD || seen[i].amount < 20) continue;
+        food_known = 1;
+        food_x = me.x + seen[i].dx;
+        food_y = me.y + seen[i].dy;
+        if (ants_near(seen[i].dx, seen[i].dy)) {
+            ants_eat(i);
         } else {
-            walk(qx, qy);
+            go(food_x, food_y);
         }
         return;
     }
 
-    if (have_target) {
-        walk(fdx, fdy);
-        return;
+    if (food_known) {
+        /* Nothing in sight. Go back to the last patch; if this is where it was, it is gone. */
+        if (!ants_near(food_x - me.x, food_y - me.y)) {
+            go(food_x, food_y);
+            return;
+        }
+        food_known = 0;
+        if (me.crop > 250) hauling = 1;
     }
 
     n = ants_listen(heard, 16);
     for (i = 0; i < n; i++) {
-        if (heard[i].length >= 6 && heard[i].data[0] == 'F') {
-            walk(heard[i].dx + *(int16_t *)(heard[i].data + 2), heard[i].dy + *(int16_t *)(heard[i].data + 4));
-            return;
-        }
-    }
-
-    if (me.crop > 0 && me.crop * 4 >= me.crop_max && (iabs(qx) + iabs(qy)) < 2 * ANTS_ONE) {
-        /* Close to home with some load: drop it off rather than wander. */
-        walk(qx, qy);
-        if (queen >= 0) ants_feed(queen, me.crop);
+        const food_shout *s = (const food_shout *)heard[i].data;
+        if (heard[i].length != sizeof *s || s->tag != 'F') continue;
+        food_known = 1;
+        food_x = s->x;
+        food_y = s->y;
         return;
     }
-    wander();
+    explore();
 }
 
 int main(void) {
+    ants_srand(ORDERS->serial);
     for (;;) {
         ants_kick();
         ants_self_get(&me);
-        if (rng_state == 0) rng_state = (uint32_t)(me.x * 31 + me.y * 17) ^ 0x9e3779b9u;
-        rng_state += me.tick;
-        if (me.level == ANTS_LEVEL_QUEEN)
+        ants_set_type(ORDERS->type_id);
+        if (me.level == ANTS_LEVEL_QUEEN) {
             queen_turn();
-        else
+        } else {
             worker_turn();
+        }
         ants_yield();
     }
 }

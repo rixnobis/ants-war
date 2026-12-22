@@ -21,7 +21,7 @@ listed here or in RULES.md (see the fairness terms in README.md).
   is a violation (read 0, write dropped, death at end of turn). (`engine/vm_redux.lua`: `V.new`.)
 - **Pc outside RAM at the end of a turn kills the ant.** This includes the scratchpad, which is
   data-accessible but not executable. (`engine/vm_redux.lua`: `run_turn`; `engine/slots.lua`: `resolve`.)
-- **Slot 0 is a violation; slots 15 to 255 return -1** and cost 50 cycles, with no violation.
+- **Slot 0 is a violation; slots 16 to 255 return -1** and cost 50 cycles, with no violation.
   Wrong-length `shout` returns -1 without a violation. (`engine/vm_redux.lua`: `V.new`; `engine/slots.lua`: `H[6]`.)
 - **Pointer checks cover the whole capacity, not the count.** `sense`, `listen` and `smell` check
   `min(max, cap)` entries even if fewer are written, so the buffer must be sized for the `max` you
@@ -34,6 +34,10 @@ listed here or in RULES.md (see the fairness terms in README.md).
   reset happens after the 8th unkicked turn has already run. (`engine/world.lua`: `resolve` step 7.)
 - **PS-EXE checks are only done by the Redux driver.** The mock VM used by some tests skips them.
   A forfeiting colony's Queen is removed without leaving a food patch. (`engine/match.lua`: `M.run`.)
+
+- **A turn cut off by the budget resumes in the middle next tick**, with whatever the ant had read last
+  tick still in its RAM. Actions it had already asked for were carried out; an `eat`, `feed` or `bite` it
+  asks for after resuming needs a new `sense` first. (`engine/world.lua`: `W:handle`.)
 
 ## Sensing and handles
 
@@ -49,7 +53,7 @@ listed here or in RULES.md (see the fairness terms in README.md).
 - **The carrying flag means crop > 0**, not "carrying food home". Eggs are reported at level 1.
   (`engine/world.lua`: `sense_full`.)
 - **The self record reports stat points, not stats.** `speed`, `brain` and the others are points.
-  The Queen reports speed points 0 although she moves 8 per tick (fixed stats, not 16 + 8 x
+  The Queen reports speed points 0 although she moves 16 per tick (fixed stats, not 64 + 12 x
   points); her `crop_max` is 0xffffffff. (`engine/rules.lua`: `R.queen.points`; `engine/world.lua`: `self_view`.)
 - **`set_type` takes effect at resolution**, after bites and deaths, so `self` shows the new
   value from the next tick. The match end check and the tick-16 Queen check use the value after

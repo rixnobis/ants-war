@@ -60,6 +60,7 @@ Every slot call costs the caller 50 cycles of its turn, plus 20 per entry that `
 | 12 | bite | a0 = handle | 0 |
 | 13 | lay | a0 = `ants_genome`, a1 = 1 kB stamp | 0, or -1 if the ant is not a Queen |
 | 14 | kick | - | 0 (feeds the watchdog) |
+| 15 | log | a0 = text, a1 = length (1-128) | 0 (one line for the colony's own log file; no effect on the match) |
 
 A **handle** is an index into the list the ant's most recent `sense` call returned this tick.
 It means nothing on the next tick. Sensing never reveals an ant's id or type-ID.
@@ -84,10 +85,14 @@ depend on anything an ant chose.
 - The map is the square `[-8.0, +8.0)` in both axes, 1.3.12 fixed point, so exactly the range
   a GTE 16-bit vector holds. Ants are clamped at the edges. There are no obstacles in v0.
 - **Contact** is a distance of 0.0625 (256) or less. `eat`, `feed` and `bite` need contact.
-- **Food.** The seed places rich patches (large, never regrow) and lean patches (small,
-  regrow slowly to their cap). Placement has the same rotational symmetry as the starting
+- **Food.** For each colony the seed places 8 rich patches (3000 calories, never regrow) and
+  12 lean ones (600, regrowing 1 calorie every 2 ticks up to 600), 1.0 to 6.0 from the
+  centre. Placement has the same rotational symmetry as the starting
   Queens, so no colony starts nearer food.
-- **Colonies.** Each colony starts as one Queen, on a circle of radius 4.0 around the
+- **Winter** starts at tick 6000. Nothing regrows any more, and every ant pays its upkeep
+  twice over, three times from tick 7000, four times from tick 8000 and so on. It keeps two
+  colonies that leave each other alone from stalling a match.
+- **Colonies.** Each colony starts as one Queen with 10000 calories, on a circle of radius 4.0 around the
   centre, evenly spaced, with a seeded phase.
 
 ## Ants
@@ -95,17 +100,19 @@ depend on anything an ant chose.
 | stat | effect per point |
 |---|---|
 | brain | cycles per turn: 2000 + 1000 x points |
-| speed | max move per tick: 16 + 8 x points |
-| strength | bite damage 1 + points; crop capacity 200 + 100 x points; eat rate 20 + 10 x points |
+| speed | max move per tick: 64 + 12 x points |
+| strength | bite damage 1 + points; crop capacity 300 + 150 x points; eat rate 20 + 10 x points |
 | stamina | hp 10 + 5 x points |
 | sense | sense and smell radius 1024 + 256 x points |
 
-Workers are level 1. The Queen is level 4, with fixed stats: 20000 cycles per turn, speed 8,
-strength 5, 100 hp, sense radius 2048, and no crop cap. Her crop IS the nest store.
+Workers are level 1. The Queen is level 4, with fixed stats: 20000 cycles per turn, speed 16,
+strength 5, 400 hp, sense radius 2048, and no crop cap. Her crop IS the nest store.
 
 - **Upkeep**, every tick, from the crop: 1 + (2 x brain + speed + strength + stamina + sense)
   / 16, rounded down; the Queen pays 4. An ant that cannot pay it all pays what it has; with
-  an empty crop it loses 1 hp per tick instead.
+  an empty crop it loses 1 hp per tick instead. Because of the rounding, points that weigh 15
+  in that sum cost nothing over a bare ant, and 31 costs the same as 16.
+- **Age.** A worker dies 2000 ticks after it hatched. Queens do not age.
 - **Costs per use**: bite 2, shout 1 + length / 8, mark 1. An action the ant cannot pay for
   does nothing.
 - **Eating** moves food from a patch in contact into the crop, up to the eat rate and the free
@@ -118,18 +125,18 @@ strength 5, 100 hp, sense radius 2048, and no crop cap. Her crop IS the nest sto
 
 ## Eggs
 
-The Queen lays with `lay(genome, stamp)`. An egg costs 100 + 20 x (sum of the genome's
+The Queen lays with `lay(genome, stamp)`. An egg costs 300 + 20 x (sum of the genome's
 points) calories from her store, paid when the tick resolves; she lays at most one per tick.
 It sits at her position and hatches after 50 + cost / 10 ticks into a level-1 worker running a
 fresh copy of the colony executable, whose scratchpad is the 1 kB stamp copied at laying time.
-The hatchling starts with 100 calories in its crop.
+The hatchling starts with 200 calories in its crop.
 The stamp is free. Eggs can be sensed and bitten by anyone.
 
 ## Resolution order
 
 At the end of each tick: ants whose turn broke a machine rule die, then bites (simultaneous),
 then ants at 0 hp die, then eat, feed and lay (in order of strength, highest first, then a
-seeded draw), then movement, then upkeep and starvation (an ant starved to 0 hp dies at once),
+seeded draw), then movement, then upkeep, starvation and old age (the ant dies at once),
 then hatching, then shouts become audible (to every ant within 1.0 of the shouter, for the
 next tick only, the shouter excluded) and pheromones decay (strength starts at 255, loses 1
 per tick, at most 4096 marks on the map, oldest dropped first), then the watchdog, then the

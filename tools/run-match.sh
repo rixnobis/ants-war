@@ -68,13 +68,17 @@ mkdir "$tmp/redux"
 status=0
 "$redux" -no-ui -interpreter -stdout -portable "$tmp/redux" -dofile "$tmp/config.lua" \
   -dofile "$root/engine/main.lua" > "$tmp/stdout" 2>&1 < /dev/null || status=$?
-grep -aE '^(result|score) |ants engine error' "$tmp/stdout" || { cat "$tmp/stdout" >&2; exit 1; }
-[ "$status" -eq 0 ] || exit "$status"
-if [ -f "$replay" ]; then
-  echo "replay sha256=$(sha256sum < "$replay" | cut -d' ' -f1)"
+if [ "$status" -ne 0 ] || ! grep -aq '^result ' "$tmp/stdout"; then
+  grep -a 'ants engine error' "$tmp/stdout" >&2 || cat "$tmp/stdout" >&2
+  exit 1
+fi
+if [ -f "$replay" ] && [ -n "$out" ]; then
   case "$out" in
-    '') ;;
     *.gz) gzip -9n < "$replay" > "$out" ;;
     *) cp "$replay" "$out" ;;
   esac
+fi
+grep -aE '^(result|score) ' "$tmp/stdout"
+if [ -f "$replay" ]; then
+  echo "replay sha256=$(sha256sum < "$replay" | cut -d' ' -f1)"
 fi

@@ -86,7 +86,7 @@ function W.new(rules, seed, colonies)
   -- Totals per colony, credited to the colony whose type-ID the ant carries when it happens.
   self.score, self.col_of_type, self.notes = {}, {}, {}
   for i = 1, n do
-    self.score[i] = { eaten = 0, laid = 0, hatched = 0, kills = 0, eggs_killed = 0, bitten = 0, starved = 0, faults = 0 }
+    self.score[i] = { eaten = 0, laid = 0, hatched = 0, kills = 0, eggs_killed = 0, bitten = 0, starved = 0, aged = 0, faults = 0 }
     self.col_of_type[self.type_ids[i]] = i
     self.notes[i] = {}
   end
@@ -356,8 +356,8 @@ end
 
 local function death_food(rules, crop) return idiv((crop + rules.death_add) * rules.death_num, rules.death_den) end
 
--- cause: "bite", "starve", "violation", "watchdog" or "no_type".
-local CAUSE = { bite = "bitten", starve = "starved" }
+-- cause: "bite", "starve", "age", "violation", "watchdog" or "no_type".
+local CAUSE = { bite = "bitten", starve = "starved", age = "aged" }
 function W:kill(a, cause)
   if not a.alive then return end
   a.alive = false
@@ -384,6 +384,13 @@ end
 
 local function feed_received(sent, lossnum, lossden)
   return sent - idiv(sent * lossnum, lossden)
+end
+
+-- How many times its normal upkeep every ant pays this tick.
+function W:upkeep_times()
+  local r = self.rules
+  if self.tick < r.winter then return 1 end
+  return 2 + idiv(self.tick - r.winter, r.winter_step)
 end
 
 function W:resolve()
@@ -538,12 +545,15 @@ function W:resolve()
     end
   end
 
-  -- 4. Upkeep and starvation. An ant starved to 0 hp dies at once.
+  -- 4. Upkeep and starvation. An ant starved to 0 hp dies at once, and so does a worker of old age.
+  local times = self:upkeep_times()
   for i = 1, #ants do
     local a = ants[i]
+    if a.alive and not a.is_queen and tick - a.born >= r.lifespan then self:kill(a, "age") end
     if a.alive then
-      if a.crop >= a.upkeep and a.crop > 0 then
-        a.crop = a.crop - a.upkeep
+      local upkeep = a.upkeep * times
+      if a.crop >= upkeep and a.crop > 0 then
+        a.crop = a.crop - upkeep
       elseif a.crop > 0 then
         a.crop = 0
       else
@@ -607,7 +617,7 @@ function W:resolve()
   for i = 1, #self.food do
     local p = self.food[i]
     if p.alive then
-      if p.period > 0 and tick % p.period == 0 and p.cal < p.cap then p.cal = math.min(p.cap, p.cal + p.amount) end
+      if p.period > 0 and tick < r.winter and tick % p.period == 0 and p.cal < p.cap then p.cal = math.min(p.cap, p.cal + p.amount) end
       if p.cal == 0 and p.period == 0 then p.alive = false end
     end
   end
@@ -683,7 +693,7 @@ function W:final_score()
   local out = {}
   for i = 1, self.ncol do
     local s, o = self.score[i], { alive = 0, held = 0 }
-    for _, k in ipairs { "eaten", "laid", "hatched", "kills", "eggs_killed", "bitten", "starved", "faults" } do o[k] = s[k] end
+    for _, k in ipairs { "eaten", "laid", "hatched", "kills", "eggs_killed", "bitten", "starved", "aged", "faults" } do o[k] = s[k] end
     out[i] = o
   end
   for i = 1, #self.ants do

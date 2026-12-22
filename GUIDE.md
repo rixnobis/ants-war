@@ -1,15 +1,26 @@
 # Writing an ant
 
-A colony is one freestanding C or C++ program. Every ant in your colony, the Queen and every worker,
-runs a fresh copy of it, with its own 2 MB of RAM and 1 kB scratchpad. You tell the Queen from a worker
-at run time. This is the whole job: there is no per-ant-type code, only one program that behaves
-differently depending on who is running it.
+You write one program. Every ant of your colony runs its own copy of it on its own PlayStation CPU, with
+its own 2 MB of RAM: first your Queen, then every worker that hatches from her eggs. The last colony
+alive wins. [RULES.md](RULES.md) is the full rulebook; this page is what you need to get an ant playing.
 
-The authoritative rules are in [RULES.md](RULES.md); the exact numbers are in `engine/rules.lua`; the
-behaviour you can lean on but might trip over is in [docs/quirks.md](docs/quirks.md). This page is the
-short version: enough to write an ant that plays.
+## Get one running
 
-## The shape of a colony
+You need a `mipsel-none-elf` GCC, Python 3 and a [PCSX-Redux](https://github.com/pcsx-redux/pcsx-redux)
+dev build from 2026-12-17 or later.
+
+    export REDUX=/path/to/pcsx-redux
+    cp -r colonies/forager colonies/mine && cd colonies/mine
+    mv forager.c mine.c && sed -i s/forager/mine/ Makefile && cd ../..
+    make -C colonies/mine && make
+    tools/run-match.sh --seed 1 --out /tmp/m.jsonl --log-dir /tmp/log \
+        colonies/mine/mine.ps-exe colonies/raider/raider.ps-exe
+
+Open `viewer/index.html` in a browser and drop `/tmp/m.jsonl` on it. `/tmp/log/colony1.log` has what
+your ants printed with `ants_printf`, why the engine killed or reset any of them, and a count of every
+action that came to nothing and why. Read that file first when an ant does nothing.
+
+## The loop
 
 ```c
 #include "ants.h"
@@ -17,101 +28,80 @@ short version: enough to write an ant that plays.
 static ants_self me;
 static ants_seen seen[32];
 
-int main(void) {
-    for (;;) {                       // runs forever; the engine ends your turn for you
-        ants_kick();                 // feed the watchdog (once every 8 turns at least, or you reset)
-        ants_self_get(&me);          // who am I this tick?
-        ants_set_type(*(uint32_t *)ANTS_SCRATCHPAD);   // claim the colony type-ID (see "Winning")
-        if (me.level == ANTS_LEVEL_QUEEN) {
-            /* lay eggs, eat */
-        } else {
-            int n = ants_sense(seen, 32);
-            /* move, eat, haul, fight */
-        }
-        ants_yield();                // give up the rest of the turn
+int main(void) {                                        /* one call per ant, for its whole life */
+    for (;;) {
+        ants_kick();                                    /* at least once every 8 turns */
+        ants_self_get(&me);
+        ants_set_type(*(uint32_t *)ANTS_SCRATCHPAD);    /* join the colony, see below */
+        if (me.level == ANTS_LEVEL_QUEEN) { /* lay eggs */ } else { /* work */ }
+        ants_yield();                                   /* done until the next tick */
     }
 }
 ```
 
-Build it by copying `colonies/forager/` (its `Makefile` is two lines) and adding the name to the top
-`Makefile`. A C++ colony that wants psyqo's maths copies `colonies/guardian/` instead and builds with
-`NUGGET=/path/to/nugget make guardian` (a checkout of https://github.com/pcsx-redux/nugget).
+- **You see the past and act on the future.** `sense`, `listen` and `smell` show the world as it was when
+  the tick began. `move`, `eat`, `feed`, `bite`, `shout`, `mark` and `lay` are wishes, carried out for
+  everybody at once when the tick ends. An ant can do one of each per tick, all in the same tick.
+- **A turn is 2000 + 1000 x brain cycles.** If you have not called `ants_yield` by then, your code simply
+  stops where it is and continues there next tick, with old data in `seen` and handles that no longer
+  mean anything. The log counts turns that "ran out of cycles". One per ant is normal (starting up);
+  more means you need a bigger brain or less work. A square root or a 32-entry sort is a lot of work.
+- **Globals and statics survive** from turn to turn, and belong to that one ant. There is no shared memory.
+- **Every ant starts from the same bytes**, so give each its own random seed: put a serial number in the
+  egg and call `ants_srand` with it, or your workers will all walk the same way.
 
-## Turns, cycles and the watchdog
+## Space
 
-Each tick, every living ant runs once, in ant-id order, for a budget of CPU cycles set by its `brain`
-stat (`2000 + 1000 x brain`). Your turn ends when the budget runs out or you call `ants_yield()`; RAM
-and the scratchpad survive between turns, so keep state in globals. Spend less than the budget by
-yielding early; there is no reward for burning it. Every engine call costs 50 cycles, and
-`sense`/`listen`/`smell` cost 20 more per entry they return, so sensing the whole map every tick is not
-free. Call `ants_kick()` at least once every 8 turns: an ant that does not is reset (RAM reloaded from
-the executable, 50 calories gone), which is the engine's way of killing an infinite loop.
+The map is a square from -32768 to 32767 on both axes; `ANTS_ONE` (4096) is 1.0, so it is 16 wide. `me.x`
+and `me.y` are absolute, everything you sense comes as `dx, dy` from you. To eat, feed or bite you must be
+within `ANTS_CONTACT` (256): test with `ants_near(dx, dy)`. `ants_move(dx, dy)` takes any distance and
+walks as far that way as your speed allows. There is no collision.
 
-## Seeing and acting
+`ants_sense(seen, 32)` lists ants, eggs and food, nearest first. `ants_eat(i)`, `ants_feed(i, calories)`
+and `ants_bite(i)` take an index into the list of the latest `ants_sense` of the same turn.
 
-Everything you read with `sense`, `listen` and `smell` is the world as it was at the **start** of the
-tick. Everything you do (`move`, `eat`, `feed`, `bite`, `shout`, `mark`, `lay`) is an **intention** that
-the engine applies when the tick resolves, with every ant's intentions together. So two ants that both
-move toward the same food both see it; the order they act in is decided by the rules, not by who ran
-first.
+## Calories
 
-- `ants_sense(seen, max)` fills `seen[]` with the nearest ants, eggs and food within your sense radius,
-  nearest first. Each entry is a **kind** (`ANTS_SEEN_ANT`, `_EGG`, `_FOOD`), a level, flags, a relative
-  `dx, dy`, and an `amount` (food calories, or an ant's hp). It never tells you an ant's id or type-ID.
-- A **handle** for `eat`, `feed` and `bite` is the index into the `seen[]` list from your most recent
-  `sense` **this tick**. Sense first, then act on an index into what you got back.
-- `ants_move(dx, dy)` steps toward `(dx, dy)`, clamped to your speed. Distances are 1.3.12 fixed point:
-  `ANTS_ONE` (4096) is 1.0, the map is `[-8, +8)`, and `ANTS_CONTACT` (256) is how close you must be to
-  eat, feed or bite.
-- `ants_shout(buf, len)` is heard next tick by every ant within 1.0, friend or foe. `ants_mark(value)`
-  drops a pheromone you and others read back with `ants_smell`. Both are how colonies coordinate; both
-  are also how an enemy learns your signals.
+| | |
+|---|---|
+| an egg | 300 + 20 per genome point; hatches after 50 + cost / 10 ticks with 200 calories in its crop |
+| living | 1 per tick, 2 from 16 points, 3 from 32 (`brain` counts twice); a Queen 4 |
+| an empty crop | costs 1 hp per tick, until the ant dies |
+| crop, eating speed | 300 + 150 x strength; 20 + 10 x strength per tick |
+| a rich patch / a lean patch | 3000 once / 600, growing back 1 every 2 ticks |
+| a dead ant | leaves 75% of its crop + 100 as food |
 
-## Food, crops and the Queen
+Eating fills the ant's own crop. The colony only grows when somebody carries food to the Queen and feeds
+her, because her crop is what pays for eggs. She starts with 10000 calories, about 16 workers. A
+worker with speed 5 crosses 1.0 of map in 33 ticks. Workers die after 2000 ticks, and from tick 6000 it is
+winter: nothing grows and everybody's upkeep rises every 1000 ticks.
 
-A worker carries food in a crop whose size comes from its `strength`. `ants_eat(handle)` pulls food from
-a patch in contact into the crop; `ants_feed(handle, calories)` passes crop to another ant, losing 10%
-unless the target is a Queen (that is how food gets home with no loss). The Queen's crop is the nest
-store; she spends it on eggs. Every ant pays a small **upkeep** from its crop each tick, and an ant with
-an empty crop loses 1 hp a tick, so a colony that stops eating starves.
+## Eggs and orders
 
-The Queen lays with `ants_lay(&genome, stamp)`: `genome` is five stat points (`brain, speed, strength,
-stamina, sense`) that set what the hatchling is, and `stamp` is a 1 kB buffer that becomes the
-hatchling's scratchpad, the only way to hand data to a new ant. A bigger genome costs more and hatches
-slower. The sample colonies put the Queen's position in the stamp so a worker knows where home is.
+`ants_lay(&genome, stamp)` is for the Queen. The genome is `{.brain, .speed, .strength, .stamina,
+.sense}`, 0 to 30 each. The stamp is 1 kB that becomes the hatchling's scratchpad, at `ANTS_SCRATCHPAD`:
+it is the only thing the new ant knows, so put its orders there (the type-ID, where home is, its job).
 
-## Winning
+**The type-ID is your team.** The Queen finds it in the first 4 bytes of her scratchpad and has to call
+`ants_set_type` with it by tick 16, or she dies. Every ant starts without one, so pass it on in the stamp
+and have every ant set it. The match ends when all living ants that have a type-ID have the same one.
 
-Each colony is given a random nonzero type-ID per match. Every ant has a private type-ID register, 0 at
-birth, that only its own code can set (`ants_set_type`). **The match ends when every living ant carries
-at most one type-ID, and that colony wins.** So the very first thing your ants should do is claim the
-type-ID (the sample colonies read it from the Queen's stamp). An ant left at 0 belongs to nobody and a
-Queen still at 0 at tick 16 dies.
+## Friend or foe
 
-Because an ant's whole program lives in its own RAM, a far-off rule (seizing and reboot, in a later
-version) lets a colony run its code on a captured enemy ant, which would flip that ant's type-ID. That
-is why winning is "whose type-ID is still running", not "whose ants are left".
+`sense` does not say whose ant it is. Within 1.0 you can `ants_shout` up to 32 bytes, which everybody
+near hears next tick, enemies included, and `ants_mark` leaves a 32-bit number on the ground that anyone
+can `ants_smell` for 255 ticks. A shout's `dx, dy` is where the shouter stood, so a password in a shout
+tells you which ant is a friend, until somebody copies the password.
 
-## Debugging
+## Four colonies to read
 
-Run one match and watch it:
+`colonies/forager` hauls food and is the one to start from. `raider` adds soldiers that go for the other
+Queen. `scout` lives on pheromone trails. `guardian` is C++ with
+[psyqo](https://github.com/pcsx-redux/nugget)'s fixed-point vectors, and guards that tell friends by a
+password; build it with `make NUGGET=/path/to/nugget guardian`.
 
-```
-make
-tools/run-match.sh --redux /path/to/pcsx-redux --seed 1 --out /tmp/m.jsonl --log-dir /tmp/log \
-    colonies/forager/forager.ps-exe colonies/raider/raider.ps-exe
-```
+    tools/tournament.py --games 20 colonies/mine colonies/forager colonies/raider colonies/scout
 
-Open `viewer/index.html` and load `/tmp/m.jsonl` to watch the match, step through ticks, read every
-shout, and click an ant to see its state. `--log-dir` writes one text file per colony: use
-`ants_log(str, len)` or `ants_printf("x=%d", me.x)` from your code to trace it there (it costs 50 cycles
-and nobody else in the match can see it), and the engine adds a line whenever it resets or kills one of
-your ants and why, plus a tally at the end of what your ants tried. A CPU exception (an unaligned read,
-a divide by zero) is logged too, by the SDK's default handler; define `ants_on_exception` to handle it
-yourself.
-
-Play a whole field against the other samples and read the table:
-
-```
-tools/tournament.py --redux /path/to/pcsx-redux --games 20 colonies/forager colonies/raider colonies/scout
-```
+plays every pair 20 times, swapping sides on each map, and prints the standings. With `--out dir --replays
+--logs` it keeps every replay and log. What the engine does in odd corners is in
+[docs/quirks.md](docs/quirks.md).

@@ -36,6 +36,22 @@ int memcmp(const void *a, const void *b, size_t n) {
     return 0;
 }
 
+static uint32_t rand_state = 0x9e3779b9u;
+
+void ants_srand(uint32_t seed) {
+    rand_state = seed * 2654435761u + 0x9e3779b9u;
+    if (!rand_state) rand_state = 1;
+}
+
+uint32_t ants_rand(void) {
+    rand_state ^= rand_state << 13;
+    rand_state ^= rand_state >> 17;
+    rand_state ^= rand_state << 5;
+    return rand_state;
+}
+
+int ants_rand_range(int lo, int hi) { return lo + (int)((ants_rand() >> 8) % (uint32_t)(hi - lo + 1)); }
+
 /* %d %u %x %c %s and %%, into one log line of at most 128 characters. */
 void ants_printf(const char *fmt, ...) {
     char line[128];

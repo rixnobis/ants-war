@@ -55,13 +55,14 @@ end
 -- exactly its upkeep (or was already empty). A food row is left out when its calories did not change.
 function P:tick(world)
   local born, ants, food, ev = {}, {}, {}, {}
+  local times = world:upkeep_times()
   for _, a in ipairs(world.ants) do
     if not a.rx then
       local p = a.pts
       born[#born + 1] = enc({ a.id, a.colony, a.level, a.x, a.y, a.hp, a.hp_max, a.crop,
         a.is_queen and 0 or a.crop_max, a.upkeep, a.type_id, p.brain, p.speed, p.strength, p.stamina, p.sense })
     elseif a.alive and (a.x ~= a.rx or a.y ~= a.ry or a.hp ~= a.rhp or a.type_id ~= a.rtype
-        or a.crop ~= math.max(0, a.rcrop - a.upkeep)) then
+        or a.crop ~= math.max(0, a.rcrop - a.upkeep * times)) then
       ants[#ants + 1] = enc({ a.id, a.x, a.y, a.hp, a.crop, a.type_id })
     end
     a.rx, a.ry, a.rhp, a.rtype, a.rcrop = a.x, a.y, a.hp, a.type_id, a.crop
@@ -74,6 +75,7 @@ function P:tick(world)
   end
   for i, e in ipairs(world.events) do ev[i] = enc(e) end
   local line = { { "t", world.tick } }
+  if times > 1 then line[2] = { "upkeep", times } end   -- winter: everyone pays this many times over
   local function add(key, rows)
     if #rows > 0 then line[#line + 1] = { key, raw("[" .. table.concat(rows, ",") .. "]") } end
   end
@@ -81,7 +83,7 @@ function P:tick(world)
   self:line(obj(line))
 end
 
-local SCORE_KEYS = { "alive", "held", "eaten", "laid", "hatched", "kills", "eggs_killed", "bitten", "starved", "faults" }
+local SCORE_KEYS = { "alive", "held", "eaten", "laid", "hatched", "kills", "eggs_killed", "bitten", "starved", "aged", "faults" }
 function P.score_json(score)
   local cols = {}
   for i, s in ipairs(score) do

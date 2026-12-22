@@ -84,7 +84,7 @@ return function(T)
     T.eq(p.cal, 960, "limited by free space")
   end)
 
-  T.test("eggs: cost 100 + 20 per point from the store, hatch after 50 + cost/10 ticks", function()
+  T.test("eggs: cost 300 + 20 per point from the store, hatch after 50 + cost/10 ticks", function()
     local w = H.world(2)
     local q = w.ants[1]
     q.crop = 100000
@@ -94,21 +94,21 @@ return function(T)
     m:poke(0x200, "stamp-marker")
     T.eq(H.slot(w, q, m, 13, 0x100, 0x200), 0)
     w:resolve()
-    T.eq(q.crop, 100000 - 400 - 4)
+    T.eq(q.crop, 100000 - 600 - 4)
     T.eq(#w.eggs, 1)
     local e = w.eggs[1]
-    T.eq(e.cost, 400)
-    T.eq(e.hatch, 1 + 50 + 40, "laid on tick 1 hatches on tick 91")
+    T.eq(e.cost, 600)
+    T.eq(e.hatch, 1 + 50 + 60, "laid on tick 1 hatches on tick 111")
     T.eq(e.x, q.x); T.eq(e.y, q.y)
-    for t = 2, 90 do
+    for t = 2, 110 do
       w:begin_tick(); w:resolve()
       T.eq(#w.spawned, 0, "no hatch at tick " .. t)
     end
     w:begin_tick(); w:resolve()
-    T.eq(#w.spawned, 1, "hatches on tick 91")
+    T.eq(#w.spawned, 1, "hatches on tick 111")
     local a = w.spawned[1]
     T.eq(a.level, 1)
-    T.eq(a.cycles, 2000 + 1000 * 1); T.eq(a.speed, 16 + 8 * 2); T.eq(a.hp, 10 + 5 * 4)
+    T.eq(a.cycles, 2000 + 1000 * 1); T.eq(a.speed, 64 + 12 * 2); T.eq(a.hp, 10 + 5 * 4)
     T.eq(a.stamp:sub(1, 12), "stamp-marker")
     T.eq(a.type_id, 0, "a hatchling starts with type-ID 0")
   end)
@@ -124,13 +124,13 @@ return function(T)
     m:poke(0x100, string.char(0, 0, 0, 0, 3, 0, 0, 0))
     H.slot(w, q, m, 13, 0x100, 0x200)
     w:resolve()
-    T.eq(#w.eggs, 1); T.eq(w.eggs[1].cost, 160)
-    q.crop = 150
+    T.eq(#w.eggs, 1); T.eq(w.eggs[1].cost, 360)
+    q.crop = 350
     w:begin_tick()
     H.slot(w, q, m, 13, 0x100, 0x200)
     w:resolve()
     T.eq(#w.eggs, 1, "cannot pay")
-    T.eq(q.crop, 150 - 4)
+    T.eq(q.crop, 350 - 4)
   end)
 
   T.test("starvation: an empty crop loses 1 hp per tick", function()
@@ -367,5 +367,40 @@ return function(T)
     for _ = 1, 50 do w:begin_tick(); w:resolve() end
     T.eq(lean.cal, 20)
     T.eq(rich.cal, 10)
+  end)
+
+  T.test("eggs: laying an egg and recycling the ant never makes calories", function()
+    local corpse = math.floor((0 + Rules.death_add) * Rules.death_num / Rules.death_den)
+    T.ok(Rules.hatch_crop + corpse < Rules.egg_base, "a free ant that feeds its crop back and dies returns " .. Rules.hatch_crop + corpse)
+    T.ok(Rules.egg_destroy_num < Rules.egg_destroy_den)
+  end)
+
+  T.test("age: a worker dies at the lifespan and leaves its crop, a Queen does not", function()
+    local w = H.world(2, nil, H.copy_rules { lifespan = 30 })
+    for i = 1, 2 do w.ants[i].crop = 100000 end
+    local a = H.worker(w, 1, 5000, 5000, nil, 300)
+    for _ = 1, 29 do w:begin_tick(); w:resolve() end
+    T.ok(a.alive, "alive at 29")
+    w:begin_tick(); w:resolve()
+    T.ok(not a.alive, "dead at 30")
+    T.eq(H.find_event(w, "death")[5], "age")
+    T.eq(H.food_at(w, 5000, 5000).cal, math.floor((300 - 29 + 100) * 0.75))
+    T.ok(w.ants[1].alive and w.ants[2].alive, "Queens do not age")
+    T.eq(w.score[1].aged, 1)
+  end)
+
+  T.test("winter: upkeep doubles, then grows every step, and nothing regrows", function()
+    local w = H.world(2, nil, H.copy_rules { winter = 10, winter_step = 5 })
+    for i = 1, 2 do w.ants[i].crop = 100000 end
+    local a = H.worker(w, 1, 5000, 5000, nil, 300)      -- upkeep 1
+    local p = w:new_food(0, 0, 100, 600, 1, 1)
+    local spent, cal = {}, {}
+    for t = 1, 20 do
+      local before = a.crop
+      w:begin_tick(); w:resolve()
+      spent[t], cal[t] = before - a.crop, p.cal
+    end
+    T.eq(spent[9], 1); T.eq(spent[10], 2); T.eq(spent[14], 2); T.eq(spent[15], 3); T.eq(spent[20], 4)
+    T.eq(cal[9], 109, "regrew until winter"); T.eq(cal[20], 109, "nothing regrows in winter")
   end)
 end

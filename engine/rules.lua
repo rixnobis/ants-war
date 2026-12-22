@@ -31,20 +31,26 @@ R.points_max = 30
 R.worker_level = 1
 R.queen_level = 4
 R.brain_base, R.brain_per = 2000, 1000
-R.speed_base, R.speed_per = 16, 8
+R.speed_base, R.speed_per = 64, 12
 R.bite_base, R.bite_per = 1, 1
-R.crop_base, R.crop_per = 200, 100
+R.crop_base, R.crop_per = 300, 150
 R.eat_base, R.eat_per = 20, 10
 R.hp_base, R.hp_per = 10, 5
 R.sense_base, R.sense_per = 1024, 256
 R.upkeep_base = 1
 R.upkeep_div = 16
+R.lifespan = 2000             -- a worker this many ticks old dies; Queens do not age
+
+-- Winter: from this tick nothing regrows, and every upkeep is multiplied by 2, then by 3 after another
+-- winter_step ticks, and so on, so two colonies that leave each other alone cannot stall a match.
+R.winter = 6000
+R.winter_step = 1000
 
 -- Queen (fixed stats). Self reports points: speed 8 is not 16 + 8k, so it reports 0.
 R.queen = {
-  cycles = 20000, speed = 8, strength = 5, hp = 100, sense = 2048, upkeep = 4,
+  cycles = 20000, speed = 16, strength = 5, hp = 400, sense = 2048, upkeep = 4,
   crop_max = 0xffffffff,
-  points = { brain = 18, speed = 0, strength = 5, stamina = 18, sense = 4 },
+  points = { brain = 18, speed = 0, strength = 5, stamina = 30, sense = 4 },
   start_store = 10000,       -- chosen
 }
 
@@ -58,8 +64,8 @@ R.death_num, R.death_den, R.death_add = 75, 100, 100
 R.egg_destroy_num, R.egg_destroy_den = 85, 100
 
 -- Eggs
-R.hatch_crop = 100            -- a hatchling starts with 100 calories in its crop, out of the egg body cost
-R.egg_base, R.egg_per_point = 100, 20
+R.hatch_crop = 200            -- a hatchling starts with this many calories in its crop, out of the egg body cost
+R.egg_base, R.egg_per_point = 300, 20   -- the base covers the body (death_add) and hatch_crop, so an egg never pays for itself
 R.hatch_base, R.hatch_div = 50, 10
 
 -- List limits
@@ -77,7 +83,7 @@ R.watchdog_cost = 50
 -- Food placement (chosen). Groups are replicated once per colony by rotation.
 R.food = {
   rich_groups = 8, rich_calories = 3000,
-  lean_groups = 12, lean_cap = 300, lean_regrow_period = 5, lean_regrow_amount = 1,
+  lean_groups = 12, lean_cap = 600, lean_regrow_period = 2, lean_regrow_amount = 1,
   radius_min = 4096, radius_max = 24576,
 }
 
