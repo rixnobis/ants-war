@@ -395,6 +395,7 @@ local o = assert(io.open(%q, "w"))
 o:write(hex(c.seed), "\n", hex(c.out), "\n", hex(c.colonies[1].name), "\n", hex(c.colonies[1].exe_path), "\n",
   hex(c.colonies[1].sha256), "\n", tostring(c.max_ticks), "\n", #c.colonies, "\n")
 o:close()
+print("result outcome=draw colony=0 type_id=0 tick=0 reason=stub")
 ]], TEST_ROOT, dump))
     d:close()
     local fake = dir .. "/fake-redux"

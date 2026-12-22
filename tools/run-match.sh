@@ -70,9 +70,11 @@ status=0
   -dofile "$root/engine/main.lua" > "$tmp/stdout" 2>&1 < /dev/null || status=$?
 grep -aE '^(result|score) |ants engine error' "$tmp/stdout" || { cat "$tmp/stdout" >&2; exit 1; }
 [ "$status" -eq 0 ] || exit "$status"
-echo "replay sha256=$(sha256sum < "$replay" | cut -d' ' -f1)"
-case "$out" in
-  '') ;;
-  *.gz) gzip -9n < "$replay" > "$out" ;;
-  *) cp "$replay" "$out" ;;
-esac
+if [ -f "$replay" ]; then
+  echo "replay sha256=$(sha256sum < "$replay" | cut -d' ' -f1)"
+  case "$out" in
+    '') ;;
+    *.gz) gzip -9n < "$replay" > "$out" ;;
+    *) cp "$replay" "$out" ;;
+  esac
+fi

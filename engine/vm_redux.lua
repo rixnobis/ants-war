@@ -188,6 +188,7 @@ function V:run_turn(ant)
   local res = PCSX.runSlice { cycles = ant.cycles, sandbox = true }
   self.cur = nil
   if self.fatal then error("engine error: " .. self.fatal, 0) end
+  self.world:note(ant, res.status == "stopped" and "turn: ended by yield" or "turn: ran out of cycles")
   local region = Slots.resolve(res.pc, 1)
   -- For the colony's log, if this turn turns out to be its last or the watchdog fires.
   local cp0 = self.regs.CP0.r

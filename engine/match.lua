@@ -106,7 +106,7 @@ function M.play(config, rules, world, vm, replay)
 
   result.score = world:final_score()
   if replay then replay:result(result); replay:close() end
-  if logs then logs:close() end
+  if logs then logs:close(world) end
   if vm.shutdown then vm:shutdown() end
   result.type_ids = world.type_ids
   return result

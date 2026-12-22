@@ -28,8 +28,14 @@ function L:tick(world)
   end
 end
 
-function L:close()
-  for _, f in ipairs(self.files) do f:close() end
+function L:close(world)
+  for i, f in ipairs(self.files) do
+    local notes = world and world.notes[i] or {}
+    if #notes > 0 then f:write("--- what the ants did, counted over the whole match\n") end
+    table.sort(notes)
+    for _, what in ipairs(notes) do f:write(string.format("%8d  %s\n", notes[what], what)) end
+    f:close()
+  end
 end
 
 return L

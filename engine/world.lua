@@ -84,10 +84,11 @@ function W.new(rules, seed, colonies)
   end
 
   -- Totals per colony, credited to the colony whose type-ID the ant carries when it happens.
-  self.score, self.col_of_type = {}, {}
+  self.score, self.col_of_type, self.notes = {}, {}, {}
   for i = 1, n do
     self.score[i] = { eaten = 0, laid = 0, hatched = 0, kills = 0, eggs_killed = 0, bitten = 0, starved = 0, faults = 0 }
     self.col_of_type[self.type_ids[i]] = i
+    self.notes[i] = {}
   end
 
   -- Queens on the ring, evenly spaced, with a seeded phase.
@@ -195,6 +196,13 @@ function W:event(...) self.events[#self.events + 1] = { ... } end
 function W:tally(type_id, what, n)
   local c = self.col_of_type[type_id]
   if c then self.score[c][what] = self.score[c][what] + (n or 1) end
+end
+
+-- Counts of what the ants tried and how it went, for the summary at the end of the colony's log.
+function W:note(a, what)
+  local c = self.notes[a.colony]
+  if not c[what] then c[what] = 0; c[#c + 1] = what end
+  c[what] = c[what] + 1
 end
 
 -- One line for the colony's log file. Nothing in a match can read it.
@@ -361,17 +369,17 @@ function W:kill(a, cause)
   self:event("death", a.id, a.x, a.y, cause)
 end
 
-local function target_of(self, a, h)
+-- What an action's handle points at, or nil when the action comes to nothing (noted for the log).
+local KIND = { "an ant", "an egg", "food" }
+local function target_of(self, a, h, what, want1, want2)
   local e = self:handle(a, h)
-  if not e then return nil end
+  if not e then self:note(a, what .. ": the handle is not from this tick's sense"); return nil end
   local t = e.ref
-  if not t.alive then return nil end
+  if not t.alive then self:note(a, what .. ": the target was gone"); return nil end
+  if e.kind ~= want1 and e.kind ~= want2 then self:note(a, what .. ": not possible on " .. KIND[e.kind]); return nil end
+  local dx, dy, c = t.x - a.x, t.y - a.y, self.rules.contact
+  if dx * dx + dy * dy > c * c then self:note(a, what .. ": the target was out of contact"); return nil end
   return e.kind, t
-end
-
-local function in_contact(a, t, rules)
-  local dx, dy = t.x - a.x, t.y - a.y
-  return dx * dx + dy * dy <= rules.contact * rules.contact
 end
 
 local function feed_received(sent, lossnum, lossden)
@@ -397,8 +405,11 @@ function W:resolve()
     local a = ants[i]
     local h = a.alive and a.int.bite
     if h then
-      local kind, t = target_of(self, a, h)
-      if kind and kind ~= 3 and in_contact(a, t, r) and a.crop >= r.cost_bite then
+      local kind, t = target_of(self, a, h, "bite", 1, 2)
+      if kind and a.crop < r.cost_bite then
+        self:note(a, "bite: could not pay")
+      elseif kind then
+        self:note(a, "bite: done")
         a.crop = a.crop - r.cost_bite
         if kind == 1 then
           dmg[t.id] = (dmg[t.id] or 0) + a.bite
@@ -458,9 +469,10 @@ function W:resolve()
     local a = act.a
     local it = a.int
     if it.eat then
-      local kind, p = target_of(self, a, it.eat)
-      if kind == 3 and in_contact(a, p, r) then
+      local kind, p = target_of(self, a, it.eat, "eat", 3)
+      if kind then
         local n = math.min(a.eat, p.cal, a.crop_max - a.crop)
+        self:note(a, n > 0 and "eat: done" or a.crop >= a.crop_max and "eat: the crop was full" or "eat: the patch was empty")
         if n > 0 then
           p.cal = p.cal - n
           a.crop = a.crop + n
@@ -470,8 +482,8 @@ function W:resolve()
       end
     end
     if it.feed then
-      local kind, t = target_of(self, a, it.feed[1])
-      if kind == 1 and in_contact(a, t, r) then
+      local kind, t = target_of(self, a, it.feed[1], "feed", 1)
+      if kind then
         local sent = math.min(it.feed[2], a.crop)
         local lossy = not t.is_queen
         local space = t.crop_max - t.crop
@@ -482,6 +494,7 @@ function W:resolve()
           sent = math.min(sent, space)
         end
         while sent > 0 and recv(sent) > space do sent = sent - 1 end
+        self:note(a, sent > 0 and "feed: done" or space <= 0 and "feed: the target was full" or "feed: nothing to give")
         if sent > 0 then
           a.crop = a.crop - sent
           t.crop = t.crop + recv(sent)
@@ -492,6 +505,7 @@ function W:resolve()
     if it.lay and a.is_queen then
       local g = it.lay.genome
       local cost = r.egg_base + r.egg_per_point * (g.brain + g.speed + g.strength + g.stamina + g.sense)
+      self:note(a, a.crop >= cost and "lay: done" or "lay: could not pay")
       if a.crop >= cost then
         a.crop = a.crop - cost
         local e = {
