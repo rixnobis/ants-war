@@ -549,7 +549,6 @@ function W:resolve()
   local times = self:upkeep_times()
   for i = 1, #ants do
     local a = ants[i]
-    if a.alive and not a.is_queen and tick - a.born >= r.lifespan then self:kill(a, "age") end
     if a.alive then
       local upkeep = a.upkeep * times
       if a.crop >= upkeep and a.crop > 0 then
@@ -561,6 +560,7 @@ function W:resolve()
         if a.hp <= 0 then self:kill(a, "starve") end
       end
     end
+    if a.alive and not a.is_queen and tick - a.born >= r.lifespan then self:kill(a, "age") end
   end
 
   -- 5. Hatching.

@@ -104,8 +104,8 @@
       for (var c = 0; c <= ncol; c++) { held.push(0); alive.push(0); }
       antById.forEach(function (a) {
         ants.push(a.slice());
-        var ci = a[1];
-        if (ci >= 0 && ci <= ncol) { held[ci] += a[6]; alive[ci]++; }
+        var ci = tidToCol[a[2]];   // by the type-ID it carries, as the engine scores it
+        if (ci) { held[ci] += a[6]; alive[ci]++; }
       });
       if (ants.length > maxAnts) maxAnts = ants.length;
       var eggs = []; eggById.forEach(function (e) { eggs.push(e.slice()); });
@@ -740,7 +740,12 @@
     setStatus("Fetching " + qs + " ...");
     fetch(qs).then(function (r) {
       if (!r.ok) throw new Error("HTTP " + r.status);
-      return r.text();
+      // The bytes say whether it is gzip; a server may have unpacked it on the way.
+      return r.arrayBuffer().then(function (b) {
+        var h = new Uint8Array(b, 0, Math.min(2, b.byteLength)), body = new Response(b);
+        if (h[0] !== 0x1f || h[1] !== 0x8b) return body.text();
+        return new Response(body.body.pipeThrough(new DecompressionStream("gzip"))).text();
+      });
     }).then(function (s) { load(s, qs); }).catch(function (e) {
       setError("Could not load " + qs + ": " + e.message + (location.protocol === "file:" ? "\n(browsers often block fetch from file://; use the file picker or serve over http)" : ""));
     });
