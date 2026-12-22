@@ -89,8 +89,8 @@
   // A replay may come from a stranger, and the panels build HTML from it. Names and seeds are free text and
   // are escaped where they are shown. Everything else is a number or a plain word, so a string with any
   // other character in it anywhere outside the header becomes "?" here, before anything can show it.
-  function checked(o) {
-    if (o && o.colonies) {
+  function checked(o, first) {
+    if (first && o && o.colonies) {
       o.colonies.forEach(function (c) { c.type_id = Number(c.type_id) || 0; });
       return o;
     }
@@ -143,7 +143,7 @@
       pos = e + 1; lineNo++;
       if (str.length === 0 || str === "\r") continue;
       var o;
-      try { o = checked(JSON.parse(str)); } catch (err) { errors.push("line " + lineNo + ": " + err.message); continue; }
+      try { o = checked(JSON.parse(str), !header); } catch (err) { errors.push("line " + lineNo + ": " + err.message); continue; }
       if (o.colonies && !header) {
         header = o;
         ncol = header.colonies.length;
@@ -202,7 +202,11 @@
         else if (kind === "egg_destroyed") eggById.delete(E[1]);
         else if (kind === "eat") { var who = antById.get(E[1]); var ci3 = who && tidToCol[who[2]]; if (ci3) cumAcq[ci3] += E[3]; }
         else if (kind === "death") { antById.delete(E[1]); upkeep.delete(E[1]); }
-        else if (kind === "mark") { var mk = antById.get(E[1]); if (mk) marks.push({ t: o.t, x: mk[3], y: mk[4], v: E[2], c: mk[1] }); }
+        else if (kind === "mark") { var mk = antById.get(E[1]); if (mk) {
+          // An ant that dies later in this tick has no row; its death says where it stood.
+          var end = ev.find(function (x) { return x[0] === "death" && x[1] === E[1]; });
+          marks.push({ t: o.t, x: end ? end[2] : mk[3], y: end ? end[3] : mk[4], v: E[2], c: mk[1] });
+        } }
       }
       snapshot(o.t, ev, o.upkeep || 1);
     }
@@ -298,7 +302,7 @@
     else {
       var who = r.outcome === "win" ? colName(r.colony) : "-";
       $("result").innerHTML = "outcome: <b>" + esc(r.outcome) + "</b>" + (r.reason ? " (" + esc(r.reason) + ")" : "")
-        + "<br>winner: " + esc(who) + (r.type_id ? " type-ID " + esc(r.type_id) : "") + "<br>at tick " + r.tick;
+        + "<br>winner: " + esc(who) + (r.type_id ? " type-ID " + esc(r.type_id) : "") + "<br>at tick " + esc(r.tick);
       if (r.score && r.score.length) {
         var keys = ["alive", "held", "eaten", "laid", "hatched", "kills", "eggs_killed", "bitten", "starved", "aged", "faults"];
         var html = "<table class=score><tr><td class=k></td>";

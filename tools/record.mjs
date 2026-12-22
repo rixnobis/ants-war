@@ -45,30 +45,52 @@ const base = `http://127.0.0.1:${port}`;
 
 // The profile goes in memory where there is any: a browser waits on its databases before its first request.
 const profile = await mkdtemp(join(existsSync("/dev/shm") ? "/dev/shm" : tmpdir(), "ants-rec-"));
+let ws = null;
 const proc = spawn(chromium, [
   "--headless=new", "--no-sandbox", "--disable-gpu", "--hide-scrollbars",
   `--window-size=${W},${H}`, "--force-device-scale-factor=1", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "about:blank",
 ], { stdio: ["ignore", "ignore", "pipe"] });
 
+async function closeBrowser() {
+  if (ws) ws.close();
+  if (proc.pid && proc.exitCode === null && proc.signalCode === null) {
+    const ended = new Promise((r) => proc.on("exit", r));
+    proc.kill();
+    await ended;
+  }
+  server.close();
+  await rm(profile, { recursive: true, force: true });
+}
+// Whatever fails before the first frame, the browser and its profile go away.
+async function starting(step) {
+  try { return await step; } catch (e) { await closeBrowser(); console.error(e.message); process.exit(1); }
+}
+
 // Chromium prints "DevTools listening on ws://..." to stderr; wait for it.
-const wsUrl = await new Promise((res, rej) => {
+const wsUrl = await starting(new Promise((res, rej) => {
   let buf = "";
   const t = setTimeout(() => rej(new Error("chromium did not start")), 90000);
+  proc.on("error", (e) => { clearTimeout(t); rej(e); });
+  proc.on("exit", () => { clearTimeout(t); rej(new Error("chromium exited before it was ready")); });
   proc.stderr.on("data", (d) => {
     buf += d;
     const m = buf.match(/ws:\/\/\S+/);
     if (m) { clearTimeout(t); res(m[0]); }
   });
-});
+}));
 
 // That address is the browser's; the page has its own.
 const devtools = new URL(wsUrl).host;
-const page = (await (await fetch(`http://${devtools}/json`)).json()).find((t) => t.type === "page");
+const page = await starting(fetch(`http://${devtools}/json`).then((r) => r.json()).then((l) => l.find((t) => t.type === "page")));
 
 let msgId = 0;
 const pending = new Map();
-const ws = new WebSocket(page.webSocketDebuggerUrl);
-await new Promise((r) => (ws.onopen = r));
+await starting(new Promise((res, rej) => {
+  ws = new WebSocket(page.webSocketDebuggerUrl);
+  const t = setTimeout(() => rej(new Error("no connection to the page")), 30000);
+  ws.onopen = () => { clearTimeout(t); res(); };
+  ws.onerror = ws.onclose = () => { clearTimeout(t); rej(new Error("the browser went away")); };
+}));
 ws.onmessage = (ev) => {
   const m = JSON.parse(ev.data);
   if (m.id && pending.has(m.id)) { pending.get(m.id).res(m); pending.delete(m.id); }
@@ -93,18 +115,20 @@ async function evalJs(expression) {
   return r.result.result.value;
 }
 
-await cmd("Page.enable");
-await cmd("Runtime.enable");
 const url = `${base}/viewer/index.html?replay=${base}/_replay${A.bare ? "&bare" : ""}`;
-await cmd("Page.navigate", { url });
 // Wait for the replay to parse (the viewer exposes window.__viewer).
-let ticks = 0;
-for (let i = 0; i < 100; i++) {
-  ticks = await evalJs("window.__viewer && window.__viewer.replay ? window.__viewer.replay.ticks.length : 0");
-  if (ticks) break;
-  await new Promise((r) => setTimeout(r, 100));
+async function openReplay() {
+  await cmd("Page.enable");
+  await cmd("Runtime.enable");
+  await cmd("Page.navigate", { url });
+  for (let i = 0; i < 100; i++) {
+    const n = await evalJs("window.__viewer && window.__viewer.replay ? window.__viewer.replay.ticks.length : 0");
+    if (n) return n;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw new Error("viewer did not load the replay");
 }
-if (!ticks) { console.error("viewer did not load the replay"); proc.kill(); process.exit(1); }
+const ticks = await starting(openReplay());
 console.error(`loaded ${ticks} ticks`);
 
 // Two animation frames: the viewer draws in the first, the browser has painted it by the second.
@@ -113,14 +137,6 @@ async function shoot(tick, part, file) {
   const shot = await cmd("Page.captureScreenshot", { format: "png" });
   await writeFile(file, Buffer.from(shot.result.data, "base64"));
 }
-async function closeBrowser() {
-  ws.close();
-  const ended = new Promise((r) => proc.on("exit", r));
-  if (proc.exitCode === null && proc.signalCode === null) { proc.kill(); await ended; }
-  server.close();
-  await rm(profile, { recursive: true, force: true });
-}
-
 if (A.still) {
   try { await shoot(Math.min(ticks, +A.still) - 1, 0, out); } finally { await closeBrowser(); }
   process.exit(0);
@@ -142,6 +158,7 @@ console.error(`${f} frames`);
 function run(cmd, args) {
   return new Promise((res, rej) => {
     const p = spawn(cmd, ["-loglevel", "error", "-y", ...args], { stdio: ["ignore", "ignore", "inherit"] });
+    p.on("error", rej);
     p.on("exit", (c) => (c === 0 ? res() : rej(new Error(cmd + " exited " + c))));
   });
 }

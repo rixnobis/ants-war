@@ -51,11 +51,21 @@ for (const path of process.argv.slice(2)) {
     { t: 1, food: [[1, 50, 0, 0, 1], [2, 50, 9, 9, 2]] },
     { t: 2, food: [[1, 0], [2, 0]] },
     { t: 3, food: [[2, 1]], ev: [["eat", odd, odd, odd], [odd, 1]] },
-    { result: { outcome: odd, reason: odd, colony: 1, type_id: odd, tick: odd, score: [{ alive: odd }] } },
+    { colonies: [], result: { outcome: odd, reason: odd, colony: 1, type_id: odd, tick: odd, score: [{ alive: odd }] } },
   ].map((o) => JSON.stringify(o)).join("\n"));
   check(R.ticks[1].food.length === 0, "both patches are empty at tick 2");
   check(JSON.stringify(R.ticks[2].food.map((f) => f[0])) === "[2]", "the lean patch is back at tick 3");
   check(R.header.seed === odd && R.header.colonies[0].name === odd, "seed and name preserved verbatim");
   check(!/[<>]/.test(JSON.stringify([R.ticks, R.result])), "markup got past the parser");
+}
+// A mark lands where the ant stood, also when the ant dies later in the same tick and so has no row.
+{
+  const ant = (id) => [id, 1, 1, 10, 10, 5, 5, 9, 9, 1, 7, 1, 1, 1, 1, 1];
+  const R = parseReplay([
+    { format: 2, rules: "v0", seed: "s", colonies: [{ name: "a", sha256: "", type_id: 7 }] },
+    { t: 1, born: [ant(1), ant(2)] },
+    { t: 2, ants: [[2, 30, 31, 5, 7, 7]], ev: [["mark", 1, 3], ["mark", 2, 4], ["death", 1, 20, 21, "watchdog"]] },
+  ].map((o) => JSON.stringify(o)).join("\n"));
+  check(JSON.stringify(R.marks.map((m) => [m.x, m.y])) === "[[20,21],[30,31]]", "marks at the final positions");
 }
 process.exit(failures ? 1 : 0);

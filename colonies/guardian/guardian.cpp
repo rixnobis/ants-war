@@ -220,7 +220,8 @@ int main() {
         if (me.level == ANTS_LEVEL_QUEEN) {
             queenTurn();
         } else if (orders.role == Guard) {
-            // Nobody feeds a guard. When it gets hungry it goes foraging, load for the Queen included.
+            // Nobody feeds a guard. When it gets hungry it eats like a worker, but it stops at 900,
+            // before the load a worker carries home, and goes back to its patrol.
             static bool hungry;
             if (me.crop < 200) hungry = true;
             if (me.crop > 900) hungry = false;

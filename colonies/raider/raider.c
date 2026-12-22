@@ -88,13 +88,14 @@ static void queen_turn(void) {
     }
 }
 
-/* Home, or wherever the Queen is close enough to hear. Returns 1 once she has been told. */
+/* Home, or wherever the Queen is close enough to hear. Returns 1 once she has been told: upkeep is paid
+ * before the shout, so an ant that is nearly empty may not have been heard. */
 static int report(int x, int y) {
     message m = {word(FOUND), (int16_t)x, (int16_t)y};
     int dx = ORDERS->home_x - me.x, dy = ORDERS->home_y - me.y;
     if (dx > -2048 && dx < 2048 && dy > -2048 && dy < 2048) {
         ants_shout(&m, sizeof m);
-        return 1;
+        return me.crop >= 16;
     }
     ants_move(dx, dy);
     return 0;
@@ -120,8 +121,8 @@ static void scout_turn(int n) {
     if (me.crop < 210) eating = 1;
     if (me.crop > 400) eating = 0;
     if (eating) {
-        i = find(n, ANTS_SEEN_FOOD, 0);
-        if (i >= 0 && seen[i].amount >= 20) {
+        for (i = 0; i < n && (seen[i].kind != ANTS_SEEN_FOOD || seen[i].amount < 20); i++) {}
+        if (i < n) {
             if (ants_near(seen[i].dx, seen[i].dy)) ants_eat(i);
             ants_move(seen[i].dx, seen[i].dy);
             return;
