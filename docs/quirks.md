@@ -101,9 +101,10 @@ listed here or in RULES.md (see the fairness terms in README.md).
   the supply is equal and the layout differs. Wild patches are independent. (`engine/world.lua`: `W.new`.)
 - **A Queen is armoured against workers only.** A worker's bite is divided by `queen_armour` (rounded up)
   against a Queen; a Queen biting a Queen is not reduced. (`engine/world.lua`: `resolve` step 1.)
-- **Orphan upkeep.** A living ant whose type-ID has no living Queen pays `orphan_upkeep` times its upkeep.
-  A Queen counts for the type-ID she currently carries, so a fed orphan (feeding is not colony-bound) is
-  spared only if its type-ID matches a live Queen. (`engine/world.lua`: `resolve` step 4.)
+- **Orphan upkeep.** A living ant with a NONZERO type-ID that no living Queen carries pays `orphan_upkeep`
+  times its upkeep. A type-ID 0 ant (a hatchling, or one that called `set_type(0)`) is never charged it,
+  though no Queen carries 0. A Queen counts for the type-ID she currently holds, so a fed orphan (feeding
+  is not colony-bound) is spared only once its type-ID matches a live Queen. (`engine/world.lua`: step 4.)
 
 ## End of match
 

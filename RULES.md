@@ -108,7 +108,8 @@ depend on anything an ant chose.
 | sense | sense and smell radius 1024 + 256 x points |
 
 Workers are level 1. The Queen is level 4, with fixed stats: 20000 cycles per turn, speed 16,
-strength 5, 400 hp, sense radius 2048, and no crop cap. Her crop IS the nest store.
+strength 5, a fixed bite of 16 (1 + strength is the worker formula), 400 hp, sense radius 2048, and no
+crop cap. Her crop IS the nest store.
 
 - **Upkeep**, every tick, from the crop: 1 + (2 x brain + speed + strength + stamina + sense)
   / 16, rounded down; the Queen pays 4. An ant that cannot pay it all pays what it has; with

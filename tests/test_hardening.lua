@@ -292,7 +292,12 @@ return function(T)
       local p = Prng.new(seed .. "\0type-id")
       T.eq(w.type_ids[1], p:next_u32())
       T.eq(w.type_ids[2], p:next_u32())
-      T.ok(Prng.new(seed):next_u32() ~= w.type_ids[1], "the map stream is another one")
+      local one = H.world(1, seed, nil, true)
+      local map = Prng.new(seed)
+      local side = 2 * Rules.nest_range + 1
+      local ex = map:below(side) - Rules.nest_range
+      local ey = map:below(side) - Rules.nest_range
+      T.eq(one.ants[1].x, ex); T.eq(one.ants[1].y, ey)  -- the map's own stream lays the first nest
     end
   end)
 

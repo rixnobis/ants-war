@@ -85,13 +85,6 @@
 
   // ---------------------------------------------------------------- parsing
   // Parses the whole text once. Returns { header, ticks[], result, colonies, series, marks, index }.
-  // A replay may come from a stranger, and much of it ends up in HTML. No string in a real one needs these
-  // characters, so none gets past this point with them, whichever field it sits in.
-  function parseLine(s) {
-    if (!/[<>&'`]|\\[u"]/.test(s)) return JSON.parse(s);
-    return JSON.parse(s, function (k, v) { return typeof v === "string" ? v.replace(/[<>&"'`]/g, "_") : v; });
-  }
-
   function parseReplay(text) {
     var header = null, result = null, errors = [];
     var pos = 0, n = text.length, lineNo = 0;
@@ -134,7 +127,7 @@
       pos = e + 1; lineNo++;
       if (str.length === 0 || str === "\r") continue;
       var o;
-      try { o = parseLine(str); } catch (err) { errors.push("line " + lineNo + ": " + err.message); continue; }
+      try { o = JSON.parse(str); } catch (err) { errors.push("line " + lineNo + ": " + err.message); continue; }
       if (o.colonies && !header) {
         header = o;
         ncol = header.colonies.length;
@@ -280,7 +273,7 @@
     html += "<tr><td class=k>ticks</td><td>" + R.ticks.length + " (max ants in one tick: " + R.maxAnts + ")</td></tr>";
     h.colonies.forEach(function (c, i) {
       html += "<tr><td class=k><span class=sw style='background:" + colourOf(i + 1) + "'></span>#" + (i + 1) + "</td><td>"
-        + "<b>" + esc(c.name) + "</b><br>type-ID " + c.type_id + " (" + tidHex(c.type_id) + ")<br>"
+        + "<b>" + esc(c.name) + "</b><br>type-ID " + esc(c.type_id) + " (" + tidHex(c.type_id) + ")<br>"
         + "<span class=wrap>sha256 " + esc(c.sha256 || "-") + "</span></td></tr>";
     });
     $("header").innerHTML = html + "</table>";
@@ -289,7 +282,7 @@
     else {
       var who = r.outcome === "win" ? colName(r.colony) : "-";
       $("result").innerHTML = "outcome: <b>" + esc(r.outcome) + "</b>" + (r.reason ? " (" + esc(r.reason) + ")" : "")
-        + "<br>winner: " + esc(who) + (r.type_id ? " type-ID " + r.type_id : "") + "<br>at tick " + r.tick;
+        + "<br>winner: " + esc(who) + (r.type_id ? " type-ID " + esc(r.type_id) : "") + "<br>at tick " + r.tick;
       if (r.score && r.score.length) {
         var keys = ["alive", "held", "eaten", "laid", "hatched", "kills", "eggs_killed", "bitten", "starved", "aged", "faults"];
         var html = "<table class=score><tr><td class=k></td>";
