@@ -16,6 +16,7 @@ import itertools
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -51,9 +52,12 @@ def play(args, seats, seed, tag):
     cmd += ["--"] + [str(p) for _, p in seats]
     start = time.monotonic()
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=args.timeout)
-        text = r.stdout + r.stderr
+        # A group of its own, so that a timeout takes the emulator down with the shell script.
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
+        text = p.communicate(timeout=args.timeout)[0]
     except subprocess.TimeoutExpired:
+        os.killpg(p.pid, signal.SIGTERM)
+        p.communicate()
         text = f"no result after {args.timeout} s"
     m = re.search(r"^result outcome=(\w+) colony=(\d+) type_id=(\d+) tick=(\d+) reason=(.*?)\s*$", text, re.M)
     if not m:
@@ -147,11 +151,11 @@ def main():
     groups = [colonies] if args.all else list(itertools.combinations(colonies, 2))
     if args.against and not args.all:
         groups = [g for g in groups if g[0] == colonies[0]]
-    for g in groups:
+    for k, g in enumerate(groups, 1):
         for n in range(args.games):
             shift = n % len(g)
             seats = list(g[shift:] + g[:shift])
-            tag = f"{'all' if args.all else '-vs-'.join(x for x, _ in g)}-{n}"
+            tag = f"{k:02d}-{'all' if args.all else '-vs-'.join(x for x, _ in g)}-{n}"
             jobs.append((seats, f"{args.seed}/{n // len(g)}", tag))
     if args.out:
         Path(args.out, "replays").mkdir(parents=True, exist_ok=True)

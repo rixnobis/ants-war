@@ -32,11 +32,28 @@ for (const path of process.argv.slice(2)) {
     for (const a of last.ants) if (a[8]) { const ci = R.tidToCol[a[2]]; if (ci) { alive[ci]++; held[ci] += a[6]; } }
     for (let c = 1; c <= R.ncol; c++) {
       check(alive[c] === score[c - 1].alive, `${path}: colony ${c} final alive: viewer ${alive[c]} vs score ${score[c - 1].alive}`);
+      check(R.series.acquired[c][R.ticks.length - 1] === score[c - 1].eaten, `${path}: colony ${c} eaten`);
+      check(R.series.spawned[c][R.ticks.length - 1] === score[c - 1].hatched, `${path}: colony ${c} hatched`);
       check(held[c] === score[c - 1].held, `${path}: colony ${c} final held: viewer ${held[c]} vs score ${score[c - 1].held}`);
     }
     console.log(`${path}: ${R.ticks.length} ticks, result ${R.result.outcome}, final alive [${alive.slice(1)}] matches score`);
   } else {
     console.log(`${path}: ${R.ticks.length} ticks, result ${R.result && R.result.outcome}, no score`);
   }
+}
+
+// A lean patch that was eaten bare comes back, a rich one does not; and markup in any field is defused.
+{
+  const evil = "<img src=x onerror=alert(1)>";
+  const R = parseReplay([
+    { format: 2, rules: "v0", seed: evil, colonies: [{ name: evil, sha256: "", type_id: 7 }] },
+    { t: 1, food: [[1, 50, 0, 0, 1], [2, 50, 9, 9, 2]] },
+    { t: 2, food: [[1, 0], [2, 0]] },
+    { t: 3, food: [[2, 1]] },
+    { result: { outcome: evil, reason: "", colony: 1, type_id: evil, tick: 3, score: [{ alive: evil }] } },
+  ].map((o) => JSON.stringify(o).replace("<", "\\u003c")).join("\n"));
+  check(R.ticks[1].food.length === 0, "both patches are empty at tick 2");
+  check(JSON.stringify(R.ticks[2].food.map((f) => f[0])) === "[2]", "the lean patch is back at tick 3");
+  check(!/[<>]/.test(JSON.stringify([R.header, R.result])), "markup survived the parser");
 }
 process.exit(failures ? 1 : 0);

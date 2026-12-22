@@ -85,12 +85,20 @@
 
   // ---------------------------------------------------------------- parsing
   // Parses the whole text once. Returns { header, ticks[], result, colonies, series, marks, index }.
+  // A replay may come from a stranger, and much of it ends up in HTML. No string in a real one needs these
+  // characters, so none gets past this point with them, whichever field it sits in.
+  function parseLine(s) {
+    if (!/[<>&'`]|\\[u"]/.test(s)) return JSON.parse(s);
+    return JSON.parse(s, function (k, v) { return typeof v === "string" ? v.replace(/[<>&"'`]/g, "_") : v; });
+  }
+
   function parseReplay(text) {
     var header = null, result = null, errors = [];
     var pos = 0, n = text.length, lineNo = 0;
     // Running state, materialised into a full snapshot per tick so the renderer stays simple.
     var antById = new Map();      // id -> [id,colony,type,x,y,hp,crop,level,alive,hp_max,strength,crop_max,heading]
     var upkeep = new Map();       // id -> upkeep, for the omitted-row rule
+    var layType = new Map();      // egg -> the type-ID its mother carried, which gets the credit
     var eggById = new Map();      // id -> [id,colony,x,y,hatch,cost]
     var foodById = new Map();     // id -> [id,x,y,cal]
     var ticks = [], maxAnts = 0;
@@ -126,7 +134,7 @@
       pos = e + 1; lineNo++;
       if (str.length === 0 || str === "\r") continue;
       var o;
-      try { o = JSON.parse(str); } catch (err) { errors.push("line " + lineNo + ": " + err.message); continue; }
+      try { o = parseLine(str); } catch (err) { errors.push("line " + lineNo + ": " + err.message); continue; }
       if (o.colonies && !header) {
         header = o;
         ncol = header.colonies.length;
@@ -175,20 +183,18 @@
       for (var f = 0; f < fd.length; f++) {
         var fr = fd[f], ex = foodById.get(fr[0]);
         if (fr.length >= 5) foodById.set(fr[0], [fr[0], fr[2], fr[3], fr[1], fr[4]]);     // new: [id,cal,x,y,kind]
-        else if (ex) { ex[3] = fr[1]; if (fr[1] <= 0) foodById.delete(fr[0]); }    // change: [id,cal]
+        else if (ex) { ex[3] = fr[1]; if (fr[1] <= 0 && ex[4] !== 2) foodById.delete(fr[0]); }   // a lean patch (2) grows back    // change: [id,cal]
       }
       var ev = o.ev || [];
       for (var vi = 0; vi < ev.length; vi++) {
         var E = ev[vi], kind = E[0];
-        if (kind === "lay") { eggById.set(E[2], [E[2], (antById.get(E[1]) || [0, 0])[1], E[4], E[5], E[6], E[3]]); }
-        else if (kind === "hatch") eggById.delete(E[1]);
+        if (kind === "lay") { eggById.set(E[2], [E[2], (antById.get(E[1]) || [0, 0])[1], E[4], E[5], E[6], E[3]]); layType.set(E[2], (antById.get(E[1]) || [0, 0, 0])[2]); }
+        else if (kind === "hatch") { eggById.delete(E[1]); var ci4 = tidToCol[layType.get(E[1])]; if (ci4) cumSp[ci4]++; }
         else if (kind === "egg_destroyed") eggById.delete(E[1]);
         else if (kind === "eat") { var who = antById.get(E[1]); var ci3 = who && tidToCol[who[2]]; if (ci3) cumAcq[ci3] += E[3]; }
         else if (kind === "death") { antById.delete(E[1]); upkeep.delete(E[1]); }
         else if (kind === "mark") { var mk = antById.get(E[1]); if (mk) marks.push({ t: o.t, x: mk[3], y: mk[4], v: E[2], c: mk[1] }); }
       }
-      // spawned counts hatches credited to the mother's colony (via the egg's colony).
-      for (var hi = 0; hi < ev.length; hi++) if (ev[hi][0] === "hatch") { var hb = antById.get(ev[hi][2]); if (hb && hb[1] >= 1 && hb[1] <= ncol) cumSp[hb[1]]++; }
       snapshot(o.t, ev, o.upkeep || 1);
     }
     if (!header) header = { rules: "?", seed: "?", colonies: [] };
@@ -291,7 +297,7 @@
         html += "</tr>";
         keys.forEach(function (k) {
           html += "<tr><td class=k>" + k + "</td>";
-          r.score.forEach(function (sc) { html += "<td>" + (sc[k] || 0) + "</td>"; });
+          r.score.forEach(function (sc) { html += "<td>" + esc(sc[k] || 0) + "</td>"; });
           html += "</tr>";
         });
         $("result").innerHTML += html + "</table>";
@@ -708,7 +714,7 @@
   document.addEventListener("dragover", function (e) { e.preventDefault(); });
   document.addEventListener("drop", function (e) {
     e.preventDefault();
-    var f = e.dataTransfer.files[0]; if (f) readFile(f).then(function (s) { load(s, f.name); });
+    var f = e.dataTransfer.files[0]; if (f) readFile(f).then(function (s) { load(s, f.name); }, function (e) { setError("Read failed: " + e); });
   });
 
   function frame(ts) {
