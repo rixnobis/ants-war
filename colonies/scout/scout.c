@@ -29,7 +29,7 @@ static void queen_turn(void) {
     static uint32_t serial, laid;
     static const ants_genome scout = {.brain = 2, .speed = 6, .strength = 2, .stamina = 0, .sense = 3};
 
-    if (me.store > 1200 && me.tick >= laid + 8) {
+    if (me.store > 2500 && me.tick >= laid + 8) {
         orders *o = (orders *)stamp;
         o->type_id = ORDERS->type_id;
         o->home_x = me.x;
@@ -82,13 +82,13 @@ static void worker_turn(void) {
     int n = ants_sense(seen, 32), i;
 
     if (me.crop + 40 >= me.crop_max) hauling = 1;
-    if (me.crop <= 120) hauling = 0;
+    if (me.crop <= 350) hauling = 0;
 
     if (hauling) {
         if (patch && me.tick % 6 == 0) ants_mark(patch);
         for (i = 0; i < n; i++) {
             if (seen[i].kind == ANTS_SEEN_ANT && seen[i].level == ANTS_LEVEL_QUEEN && ants_near(seen[i].dx, seen[i].dy)) {
-                if (me.crop > 120) ants_feed(i, me.crop - 120);
+                if (me.crop > 350) ants_feed(i, me.crop - 350);
                 return;
             }
         }
@@ -97,7 +97,7 @@ static void worker_turn(void) {
     }
 
     for (i = 0; i < n; i++) {
-        if (seen[i].kind != ANTS_SEEN_FOOD || seen[i].amount < 20) continue;
+        if (seen[i].kind != ANTS_SEEN_FOOD || seen[i].amount < 100) continue;
         patch = pack(me.x + seen[i].dx, me.y + seen[i].dy);
         if (ants_near(seen[i].dx, seen[i].dy)) {
             ants_eat(i);
@@ -115,7 +115,7 @@ static void worker_turn(void) {
         }
         gone[gone_next++ & 7] = patch;
         patch = 0;
-        if (me.crop > 250) hauling = 1;
+        if (me.crop > 500) hauling = 1;
     }
     if (read_trail()) {
         go(unpack_x(patch), unpack_y(patch));

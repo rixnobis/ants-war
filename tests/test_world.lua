@@ -42,7 +42,7 @@ return function(T)
     w:resolve()
     local ev = H.find_event(w, "feed")
     T.eq(ev[5], 100, "received")
-    T.eq(q.crop, before + 100 - 4, "queen pays upkeep 4 only")
+    T.eq(q.crop, before + 100 - 10, "queen pays upkeep 10 only")
   end)
 
   T.test("feed: needs contact, and the target's crop space limits it", function()
@@ -94,7 +94,7 @@ return function(T)
     m:poke(0x200, "stamp-marker")
     T.eq(H.slot(w, q, m, 13, 0x100, 0x200), 0)
     w:resolve()
-    T.eq(q.crop, 100000 - 600 - 4)
+    T.eq(q.crop, 100000 - 600 - 10)
     T.eq(#w.eggs, 1)
     local e = w.eggs[1]
     T.eq(e.cost, 600)
@@ -130,7 +130,7 @@ return function(T)
     H.slot(w, q, m, 13, 0x100, 0x200)
     w:resolve()
     T.eq(#w.eggs, 1, "cannot pay")
-    T.eq(q.crop, 350 - 4)
+    T.eq(q.crop, 350 - 10)
   end)
 
   T.test("starvation: an empty crop loses 1 hp per tick", function()
@@ -144,6 +144,19 @@ return function(T)
     local b = H.worker(w, 1, 5000, 5000, nil, 5)
     w:begin_tick(); w:resolve()
     T.eq(b.crop, 4); T.eq(b.hp, 10, "upkeep paid, no hp lost")
+  end)
+
+  T.test("starvation: a Queen fed one calorie a tick starves like an empty one", function()
+    local w = H.world(2)
+    local q = w.ants[1]
+    for i = 1, 3 do
+      q.crop = 1
+      w:begin_tick(); w:resolve()
+      T.eq(q.crop, 0); T.eq(q.hp, 400 - i)
+    end
+    q.crop = 10
+    w:begin_tick(); w:resolve()
+    T.eq(q.crop, 0); T.eq(q.hp, 397, "an exact payment costs no hp")
   end)
 
   T.test("starvation: a worker at 0 hp dies and leaves food", function()

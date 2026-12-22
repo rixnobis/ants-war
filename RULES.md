@@ -1,7 +1,8 @@
 # Ants War rules, v0 (scrimmage draft)
 
 v0 is the scrimmage ruleset. Nothing here is frozen yet: a scored series runs on a tagged engine
-release, and the tag's copy of this file is the rulebook for that series. Every number lives in
+release, and the tag's copy of this file is the rulebook for that series. The numbers for calories,
+food, nests, armour and winter are my own picks from test tournaments and will move again. Every number lives in
 `engine/rules.lua`; if this file and that table disagree, the table is what ran, and the
 disagreement is a bug in this file.
 
@@ -86,15 +87,15 @@ depend on anything an ant chose.
   a GTE 16-bit vector holds. Ants are clamped at the edges. There are no obstacles in v0.
 - **Contact** is a distance of 0.0625 (256) or less. `eat`, `feed` and `bite` need contact.
 - **Food.** Each colony gets the same "home" patches around its own nest: 5 rich (3000 calories, never
-  regrow) and 7 lean (600, regrowing 1 every 2 ticks), at the same set of distances (0.75 to 3.0) for
+  regrow) and 7 lean (1200, regrowing 4 every 2 ticks), at the same set of distances (0.75 to 3.0) for
   every colony but turned by an angle of that colony's own, so the shape near each nest differs while the
   supply is equal. On top of that the map gets wild patches anywhere, 3 rich and 5 lean per colony, which
   favour nobody. A rich patch gone is gone; eat it before an enemy does.
 - **Nests.** Each colony's Queen starts at a seeded spot in the middle of the map (within 4.5 of the
   centre), at least 7.0 from every other nest when they fit. There is no fixed geometry: you do not know
   where an enemy is, and a raider has to find the other nest before it can march on it. Up to 16 colonies.
-- **Winter** starts at tick 6000. Nothing regrows any more, and every ant pays its upkeep
-  twice over, three times from tick 7000, four times from tick 8000 and so on. It keeps two
+- **Winter** starts at tick 4000. Nothing regrows any more, and every ant pays its upkeep
+  twice over, three times from tick 5000, four times from tick 6000 and so on. It keeps two
   colonies that leave each other alone from stalling a match.
 
 ## Ants
@@ -112,8 +113,8 @@ strength 5, a fixed bite of 16 (1 + strength is the worker formula), 400 hp, sen
 crop cap. Her crop IS the nest store.
 
 - **Upkeep**, every tick, from the crop: 1 + (2 x brain + speed + strength + stamina + sense)
-  / 16, rounded down; the Queen pays 4. An ant that cannot pay it all pays what it has; with
-  an empty crop it loses 1 hp per tick instead. Because of the rounding, points that weigh 15
+  / 16, rounded down; the Queen pays 10, so one that does nothing starves around tick 1400. An ant that cannot pay it all pays what it
+  has and loses 1 hp. Because of the rounding, points that weigh 15
   in that sum cost nothing over a bare ant, and 31 costs the same as 16. A worker whose nonzero type-ID
   has no living Queen pays its upkeep four times over (an untyped worker does not), so a colony that
   loses its Queen fades fast.

@@ -69,8 +69,8 @@ listed here or in RULES.md (see the fairness terms in README.md).
   (bites, then eat/feed/lay, then upkeep) decides which cost is paid first. (`engine/world.lua`: `resolve`.)
 - **Eat, feed and lay order** is strength, highest first, then a seeded draw taken for every
   acting ant each tick, so the draw sequence depends on how many ants act. (`engine/world.lua`: `resolve` step 2.)
-- **Upkeep with a small crop.** An ant whose crop is positive but below its upkeep pays what it
-  has and loses no hp that tick; hp loss starts only when the crop is already 0. (`engine/world.lua`: `resolve` step 4.)
+- **Upkeep with a small crop.** An ant that cannot pay all of its upkeep pays what it has and loses 1 hp,
+  the same as with an empty crop, however much is missing. (`engine/world.lua`: `resolve` step 4.)
 - **Feeding is not restricted to your own colony.** Any ant in contact can be fed, so calories can
   be pushed into an enemy Queen (with no loss) or worker. (`engine/world.lua`: `resolve`, feed.)
 - **Hatchlings skip upkeep on their hatch tick** (upkeep runs before hatching) and the watchdog

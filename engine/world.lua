@@ -579,11 +579,10 @@ function W:resolve()
     if a.alive then
       local upkeep = a.upkeep * times
       if a.type_id ~= 0 and not has_queen[a.type_id] then upkeep = upkeep * r.orphan_upkeep end
-      if a.crop >= upkeep and a.crop > 0 then
+      if a.crop >= upkeep then
         a.crop = a.crop - upkeep
-      elseif a.crop > 0 then
-        a.crop = 0
       else
+        a.crop = 0
         a.hp = a.hp - 1
         if a.hp <= 0 then self:kill(a, "starve") end
       end

@@ -25,7 +25,7 @@ jobs:
           repository: pcsx-redux/nugget
           path: nugget
       - run: echo "NUGGET=$PWD/nugget" >> "$GITHUB_ENV"
-      - run: make all-colonies
+      - run: make all-colonies community
       - name: PCSX-Redux dev build
         run: |
           curl -fsSL -o redux.zip https://distrib.app/pub/org/pcsx-redux/project/dev-linux-x64/latest
@@ -44,3 +44,7 @@ jobs:
           test "$(grep -c '^replay sha256=' out.txt)" = 3
           test "$(grep '^replay sha256=' out.txt | sort -u | wc -l)" = 1
       - run: tools/tournament.py --games 2 -j 2 colonies/forager colonies/raider colonies/scout colonies/guardian
+      - name: Every sample beats a colony that does nothing
+        run: |
+          tools/tournament.py --against --games 4 -j 2 --out idle tests/idle colonies/forager colonies/raider colonies/scout colonies/guardian
+          test "$(grep -cE '"winner": "(forager|raider|scout|guardian)"' idle/results.jsonl)" = 16

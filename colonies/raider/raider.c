@@ -61,7 +61,7 @@ static void queen_turn(void) {
         enemy_y = m->y;
     }
 
-    if (me.store > (is_soldier ? 2200u : 1500u) && me.tick >= laid + 12) {
+    if (me.store > (is_soldier ? 3200u : 2500u) && me.tick >= laid + 12) {
         orders *o = (orders *)stamp;
         o->type_id = ORDERS->type_id;
         o->home_x = me.x;
@@ -121,7 +121,7 @@ static void scout_turn(int n) {
     if (me.crop < 210) eating = 1;
     if (me.crop > 400) eating = 0;
     if (eating) {
-        for (i = 0; i < n && (seen[i].kind != ANTS_SEEN_FOOD || seen[i].amount < 20); i++) {}
+        for (i = 0; i < n && (seen[i].kind != ANTS_SEEN_FOOD || seen[i].amount < 100); i++) {}
         if (i < n) {
             if (ants_near(seen[i].dx, seen[i].dy)) ants_eat(i);
             ants_move(seen[i].dx, seen[i].dy);
@@ -151,11 +151,11 @@ static void worker_turn(int n) {
 
     look_for_enemy(n);
     if (me.crop + 50 >= me.crop_max) hauling = 1;
-    if (me.crop <= 150) hauling = 0;
+    if (me.crop <= 350) hauling = 0;
     if (hauling) {
         i = find(n, ANTS_SEEN_ANT, ANTS_LEVEL_QUEEN);
         if (i >= 0 && ants_near(seen[i].dx, seen[i].dy)) {
-            if (me.crop > 150) ants_feed(i, me.crop - 150);
+            if (me.crop > 350) ants_feed(i, me.crop - 350);
             if (enemy_known) report(enemy_x, enemy_y);
         } else {
             go(ORDERS->home_x, ORDERS->home_y);
@@ -163,7 +163,7 @@ static void worker_turn(int n) {
         return;
     }
     /* Skip patches that are all but empty; they grow back. */
-    for (i = 0; i < n && (seen[i].kind != ANTS_SEEN_FOOD || seen[i].amount < 20); i++) {}
+    for (i = 0; i < n && (seen[i].kind != ANTS_SEEN_FOOD || seen[i].amount < 100); i++) {}
     if (i < n) {
         food_known = 1;
         food_x = me.x + seen[i].dx;

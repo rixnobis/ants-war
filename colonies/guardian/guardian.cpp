@@ -111,7 +111,7 @@ void queenTurn() {
     const ants_genome& g = isGuard ? guard : worker;
     // A hatchling cannot shout on the tick it hatches, so an egg must not hatch on a round tick.
     const uint32_t hatch = me.tick + 50 + (300 + 20 * (g.brain + g.speed + g.strength + g.stamina + g.sense)) / 10;
-    if (me.store > (isGuard ? 2200u : 1500u) && me.tick >= laid + 12 && hatch % 4 != 0) {
+    if (me.store > (isGuard ? 3200u : 2500u) && me.tick >= laid + 12 && hatch % 4 != 0) {
         auto& o = *reinterpret_cast<Orders*>(stamp);
         o = {orders.typeId, me.x, me.y, ++serial, isGuard ? Guard : Worker};
         ants_lay(&g, stamp);
@@ -167,11 +167,11 @@ void workerTurn(int n) {
     static int foodX, foodY, targetX, targetY;
 
     if (me.crop + 50 >= me.crop_max) hauling = true;
-    if (me.crop <= 150) hauling = false;
+    if (me.crop <= 350) hauling = false;
     if (hauling) {
         for (int i = 0; i < n; i++) {
             if (seen[i].kind == ANTS_SEEN_ANT && seen[i].level == ANTS_LEVEL_QUEEN && ants_near(seen[i].dx, seen[i].dy)) {
-                if (me.crop > 150) ants_feed(i, me.crop - 150);
+                if (me.crop > 350) ants_feed(i, me.crop - 350);
                 return;
             }
         }
@@ -179,7 +179,7 @@ void workerTurn(int n) {
         return;
     }
     for (int i = 0; i < n; i++) {
-        if (seen[i].kind != ANTS_SEEN_FOOD || seen[i].amount < 20) continue;
+        if (seen[i].kind != ANTS_SEEN_FOOD || seen[i].amount < 100) continue;
         foodKnown = true;
         foodX = me.x + seen[i].dx;
         foodY = me.y + seen[i].dy;
