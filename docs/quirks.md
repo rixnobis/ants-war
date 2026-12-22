@@ -69,8 +69,8 @@ listed here or in RULES.md (see the fairness terms in README.md).
   (bites, then eat/feed/lay, then upkeep) decides which cost is paid first. (`engine/world.lua`: `resolve`.)
 - **Eat, feed and lay order** is strength, highest first, then a seeded draw taken for every
   acting ant each tick, so the draw sequence depends on how many ants act. (`engine/world.lua`: `resolve` step 2.)
-- **Upkeep with a small crop.** An ant whose crop is positive but below its upkeep pays what it
-  has and loses no hp that tick; hp loss starts only when the crop is already 0. (`engine/world.lua`: `resolve` step 4.)
+- **Upkeep with a small crop.** An ant that cannot pay all of its upkeep pays what it has and loses 1 hp,
+  the same as with an empty crop, however much is missing. (`engine/world.lua`: `resolve` step 4.)
 - **Feeding is not restricted to your own colony.** Any ant in contact can be fed, so calories can
   be pushed into an enemy Queen (with no loss) or worker. (`engine/world.lua`: `resolve`, feed.)
 - **Hatchlings skip upkeep on their hatch tick** (upkeep runs before hatching) and the watchdog
@@ -110,12 +110,3 @@ listed here or in RULES.md (see the fairness terms in README.md).
 
 - **The tick limit check runs after the end check**, so a decisive result on tick 20000 is a win,
   not a draw. (`engine/world.lua`: `resolve` step 9.)
-
-- **A fed Queen never starves (the one-calorie fast).** Feed, eat and lay resolve (step 3) before upkeep
-  (step 4), and an ant whose crop is positive but below its upkeep pays what it has and loses no hp; only an
-  *empty* crop costs hp. So an attendant that feeds the Queen even 1 calorie each tick, before upkeep runs,
-  keeps her crop positive and her hp full for ever, however high her upkeep (10, or 40 in deep winter). A
-  colony that hides a Queen behind one feeder and never fights outlasts anyone whose own Queen runs her store
-  dry. Repro: `tests/idle` dies at tick ~1400 with no feeder; `colonies/flint` keeps its Queen at hp 400 and
-  crop 1 for thousands of ticks. Whether this is a feature (outlasting is a real strategy) or a bug (upkeep
-  stops mattering) is a v0 balance question, not yet decided. (`engine/world.lua`: `resolve` steps 3 and 4.)

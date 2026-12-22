@@ -113,8 +113,8 @@ strength 5, a fixed bite of 16 (1 + strength is the worker formula), 400 hp, sen
 crop cap. Her crop IS the nest store.
 
 - **Upkeep**, every tick, from the crop: 1 + (2 x brain + speed + strength + stamina + sense)
-  / 16, rounded down; the Queen pays 10, so one that does nothing starves around tick 1400. An ant that cannot pay it all pays what it has; with
-  an empty crop it loses 1 hp per tick instead. Because of the rounding, points that weigh 15
+  / 16, rounded down; the Queen pays 10, so one that does nothing starves around tick 1400. An ant that cannot pay it all pays what it
+  has and loses 1 hp. Because of the rounding, points that weigh 15
   in that sum cost nothing over a bare ant, and 31 costs the same as 16. A worker whose nonzero type-ID
   has no living Queen pays its upkeep four times over (an untyped worker does not), so a colony that
   loses its Queen fades fast.

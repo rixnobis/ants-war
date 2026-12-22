@@ -13,7 +13,10 @@ guardian:
 
 all-colonies: $(COLONIES) guardian
 
+community:
+	for c in community/*/; do $(MAKE) -C $$c || exit 1; done
+
 clean:
 	for c in $(COLONIES) guardian; do $(MAKE) -C colonies/$$c clean; done
 
-.PHONY: all all-colonies clean guardian $(COLONIES)
+.PHONY: all all-colonies clean community guardian $(COLONIES)

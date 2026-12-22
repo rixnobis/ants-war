@@ -25,7 +25,7 @@ jobs:
           repository: pcsx-redux/nugget
           path: nugget
       - run: echo "NUGGET=$PWD/nugget" >> "$GITHUB_ENV"
-      - run: make all-colonies
+      - run: make all-colonies community
       - name: PCSX-Redux dev build
         run: |
           curl -fsSL -o redux.zip https://distrib.app/pub/org/pcsx-redux/project/dev-linux-x64/latest

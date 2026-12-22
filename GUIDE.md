@@ -66,7 +66,7 @@ and `ants_bite(i)` take an index into the list of the latest `ants_sense` of the
 |---|---|
 | an egg | 300 + 20 per genome point; hatches after 50 + cost / 10 ticks with 200 calories in its crop |
 | living | 1 per tick, 2 from 16 points, 3 from 32 (`brain` counts twice); a Queen 10 |
-| an empty crop | costs 1 hp per tick, until the ant dies |
+| too little in the crop to pay for living | costs 1 hp per tick, until the ant dies |
 | crop, eating speed | 300 + 150 x strength; 20 + 10 x strength per tick |
 | a rich patch / a lean patch | 3000 once / 1200, growing back 4 every 2 ticks |
 | a dead ant | leaves 75% of (its crop + 100) as food |

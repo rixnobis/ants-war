@@ -146,6 +146,19 @@ return function(T)
     T.eq(b.crop, 4); T.eq(b.hp, 10, "upkeep paid, no hp lost")
   end)
 
+  T.test("starvation: a Queen fed one calorie a tick starves like an empty one", function()
+    local w = H.world(2)
+    local q = w.ants[1]
+    for i = 1, 3 do
+      q.crop = 1
+      w:begin_tick(); w:resolve()
+      T.eq(q.crop, 0); T.eq(q.hp, 400 - i)
+    end
+    q.crop = 10
+    w:begin_tick(); w:resolve()
+    T.eq(q.crop, 0); T.eq(q.hp, 397, "an exact payment costs no hp")
+  end)
+
   T.test("starvation: a worker at 0 hp dies and leaves food", function()
     local w = H.world(2)
     local a = H.worker(w, 1, 700, 700, nil, 0)
