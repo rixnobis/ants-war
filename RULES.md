@@ -1,7 +1,8 @@
 # Ants War rules, v0 (scrimmage draft)
 
 v0 is the scrimmage ruleset. Nothing here is frozen yet: a scored series runs on a tagged engine
-release, and the tag's copy of this file is the rulebook for that series. Every number lives in
+release, and the tag's copy of this file is the rulebook for that series. The numbers for calories,
+food, nests, armour and winter are my own picks from test tournaments and will move again. Every number lives in
 `engine/rules.lua`; if this file and that table disagree, the table is what ran, and the
 disagreement is a bug in this file.
 
