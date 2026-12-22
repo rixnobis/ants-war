@@ -46,39 +46,57 @@ function P:header(rules, seed, colonies, type_ids)
     cols[i] = obj({ { "name", c.name }, { "sha256", c.sha256 or "" }, { "type_id", type_ids[i] } })
   end
   self:line(obj({
-    { "rules", rules.version }, { "seed", seed }, { "colonies", raw("[" .. table.concat(cols, ",") .. "]") },
+    { "format", 2 }, { "rules", rules.version }, { "seed", seed }, { "colonies", raw("[" .. table.concat(cols, ",") .. "]") },
   }))
 end
 
--- One line for the tick just resolved.
+-- One line for the tick just resolved, holding only what changed. docs/replay.md describes the rows.
+-- An ant's row is left out when it neither moved nor lost hp nor changed type, and its crop fell by
+-- exactly its upkeep (or was already empty). A food row is left out when its calories did not change.
 function P:tick(world)
-  local ants, eggs, food = {}, {}, {}
-  for i, a in ipairs(world.ants) do
-    ants[i] = enc({ a.id, a.colony, a.type_id, a.x, a.y, a.hp, a.crop, a.level, a.alive and 1 or 0 })
-  end
-  for _, e in ipairs(world.eggs) do
-    if e.alive then eggs[#eggs + 1] = enc({ e.id, e.colony, e.x, e.y, e.hatch, e.cost }) end
+  local born, ants, food, ev = {}, {}, {}, {}
+  for _, a in ipairs(world.ants) do
+    if not a.rx then
+      local p = a.pts
+      born[#born + 1] = enc({ a.id, a.colony, a.level, a.x, a.y, a.hp, a.hp_max, a.crop,
+        a.is_queen and 0 or a.crop_max, a.upkeep, a.type_id, p.brain, p.speed, p.strength, p.stamina, p.sense })
+    elseif a.alive and (a.x ~= a.rx or a.y ~= a.ry or a.hp ~= a.rhp or a.type_id ~= a.rtype
+        or a.crop ~= math.max(0, a.rcrop - a.upkeep)) then
+      ants[#ants + 1] = enc({ a.id, a.x, a.y, a.hp, a.crop, a.type_id })
+    end
+    a.rx, a.ry, a.rhp, a.rtype, a.rcrop = a.x, a.y, a.hp, a.type_id, a.crop
   end
   for _, p in ipairs(world.food) do
-    if p.alive then food[#food + 1] = enc({ p.id, p.x, p.y, p.cal }) end
+    if p.cal ~= p.rcal then
+      if p.rcal then food[#food + 1] = enc({ p.id, p.cal }) else food[#food + 1] = enc({ p.id, p.cal, p.x, p.y, p.kind }) end
+      p.rcal = p.cal
+    end
   end
-  local ev, stats = {}, {}
   for i, e in ipairs(world.events) do ev[i] = enc(e) end
-  for i, s in ipairs(world:stats()) do stats[i] = enc(s) end
-  self:line(obj({
-    { "t", world.tick },
-    { "ants", raw("[" .. table.concat(ants, ",") .. "]") },
-    { "eggs", raw("[" .. table.concat(eggs, ",") .. "]") },
-    { "food", raw("[" .. table.concat(food, ",") .. "]") },
-    { "ev", raw("[" .. table.concat(ev, ",") .. "]") },
-    { "stats", raw("[" .. table.concat(stats, ",") .. "]") },
-  }))
+  local line = { { "t", world.tick } }
+  local function add(key, rows)
+    if #rows > 0 then line[#line + 1] = { key, raw("[" .. table.concat(rows, ",") .. "]") } end
+  end
+  add("born", born); add("ants", ants); add("food", food); add("ev", ev)
+  self:line(obj(line))
+end
+
+local SCORE_KEYS = { "alive", "held", "eaten", "laid", "hatched", "kills", "eggs_killed", "bitten", "starved", "faults" }
+function P.score_json(score)
+  local cols = {}
+  for i, s in ipairs(score) do
+    local kv = {}
+    for k, key in ipairs(SCORE_KEYS) do kv[k] = { key, s[key] } end
+    cols[i] = obj(kv)
+  end
+  return "[" .. table.concat(cols, ",") .. "]"
 end
 
 function P:result(res)
   self:line(obj({ { "result", raw(obj({
     { "outcome", res.outcome }, { "reason", res.reason or "" }, { "colony", res.colony },
     { "type_id", res.type_id }, { "tick", res.tick },
+    { "score", raw(res.score and P.score_json(res.score) or "[]") },
   })) } }))
 end
 

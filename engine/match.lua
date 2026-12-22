@@ -3,6 +3,7 @@ local Rules = require("rules")
 local World = require("world")
 local Replay = require("replay")
 local Psexe = require("psexe")
+local Log = require("log")
 
 local M = {}
 
@@ -83,6 +84,7 @@ function M.play(config, rules, world, vm, replay)
     end
   end
 
+  local logs = config.log_dir and Log.open(config.log_dir, config.colonies) or nil
   local result
   repeat
     world:begin_tick()
@@ -92,16 +94,19 @@ function M.play(config, rules, world, vm, replay)
       local a = ants[i]
       a.turned = tick
       local violations, badpc = vm:run_turn(a)
-      if violations > 0 or badpc then world:flag_violation(a, violations, badpc) end
+      if violations > 0 or badpc then world:flag_violation(a, violations, badpc, a.where) end
     end
     result = world:resolve()
     for _, a in ipairs(world.died) do vm:destroy(a) end
     for _, a in ipairs(world.resets) do if a.alive then vm:reset(a) end end
     for _, a in ipairs(world.spawned) do vm:spawn(a, a.stamp) end
     if replay then replay:tick(world) end
+    if logs then logs:tick(world) end
   until result
 
+  result.score = world:final_score()
   if replay then replay:result(result); replay:close() end
+  if logs then logs:close() end
   if vm.shutdown then vm:shutdown() end
   result.type_ids = world.type_ids
   return result

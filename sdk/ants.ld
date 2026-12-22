@@ -14,6 +14,12 @@ SECTIONS {
     .rodata : {
         *(.rodata .rodata.* .rdata .rdata.*)
     } > ram
+    .init_array : {
+        . = ALIGN(4);
+        __init_array_start = .;
+        KEEP(*(SORT_BY_INIT_PRIORITY(.init_array.*) .init_array))
+        __init_array_end = .;
+    } > ram
     .data : {
         *(.data .data.*)
         . = ALIGN(4);

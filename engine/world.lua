@@ -67,7 +67,7 @@ function W.new(rules, seed, colonies)
   self.next_ant, self.next_egg, self.next_food = 1, 1, 1
   self.audible = {}
   self.events, self.spawned, self.resets, self.died = {}, {}, {}, {}
-  self.acquired = {}   -- type_id -> calories eaten this tick (read through stats())
+  self.log_lines = {}  -- what the ants wrote with the log slot this tick, plus the engine's own notes
   self.result = nil
 
   -- Type-IDs: random, nonzero, distinct, from a stream of their own so the map reveals nothing about them.
@@ -81,6 +81,13 @@ function W.new(rules, seed, colonies)
       for j = 1, i - 1 do if self.type_ids[j] == t then dup = true end end
     until t ~= 0 and not dup
     self.type_ids[i] = t
+  end
+
+  -- Totals per colony, credited to the colony whose type-ID the ant carries when it happens.
+  self.score, self.col_of_type = {}, {}
+  for i = 1, n do
+    self.score[i] = { eaten = 0, laid = 0, hatched = 0, kills = 0, eggs_killed = 0, bitten = 0, starved = 0, faults = 0 }
+    self.col_of_type[self.type_ids[i]] = i
   end
 
   -- Queens on the ring, evenly spaced, with a seeded phase.
@@ -111,7 +118,10 @@ function W.new(rules, seed, colonies)
 end
 
 function W:new_food(x, y, cal, cap, period, amount)
-  local p = { id = self.next_food, x = x, y = y, cal = cal, cap = cap, period = period, amount = amount, alive = true }
+  local p = {
+    id = self.next_food, x = x, y = y, cal = cal, cap = cap, period = period, amount = amount, alive = true,
+    kind = self.tick < self.rules.tick_first and (cap > 0 and 2 or 1) or 3,   -- rich, lean, or left by a death
+  }
   self.next_food = self.next_food + 1
   self.food[#self.food + 1] = p
   self.food_by_id[p.id] = p
@@ -176,11 +186,19 @@ function W:begin_tick()
   compact(self.food, self.food_by_id)
   self.tick = self.tick + 1
   self.events, self.spawned, self.resets, self.died = {}, {}, {}, {}
-  self.acquired = {}
+  self.log_lines = {}
   for i = 1, #self.ants do self.ants[i].int = {}; self.ants[i].cache = {} end
 end
 
 function W:event(...) self.events[#self.events + 1] = { ... } end
+
+function W:tally(type_id, what, n)
+  local c = self.col_of_type[type_id]
+  if c then self.score[c][what] = self.score[c][what] + (n or 1) end
+end
+
+-- One line for the colony's log file. Nothing in a match can read it.
+function W:log(a, text) self.log_lines[#self.log_lines + 1] = { a = a, text = text } end
 
 -- Queries (read the tick-start state; nothing mutates until resolve) ---------------------------
 
@@ -320,8 +338,9 @@ function W:intend_bite(a, h) a.int.bite = h end
 function W:intend_lay(a, genome, stamp) a.int.lay = { genome = genome, stamp = stamp } end
 function W:kick(a) a.int.kicked = true end
 
-function W:flag_violation(a, count, badpc)
+function W:flag_violation(a, count, badpc, where)
   a.doomed = true
+  self:log(a, "engine: killed for " .. (count > 0 and count .. " access(es) outside its memory" or "leaving RAM") .. (where and ", " .. where or ""))
   self:event("violation", a.id, count, badpc and 1 or 0)
 end
 
@@ -329,14 +348,17 @@ end
 
 local function death_food(rules, crop) return idiv((crop + rules.death_add) * rules.death_num, rules.death_den) end
 
-function W:kill(a)
+-- cause: "bite", "starve", "violation", "watchdog" or "no_type".
+local CAUSE = { bite = "bitten", starve = "starved" }
+function W:kill(a, cause)
   if not a.alive then return end
   a.alive = false
   a.hp = 0
   self.died[#self.died + 1] = a
   local cal = death_food(self.rules, a.crop)
   self:new_food(a.x, a.y, cal, 0, 0, 0)
-  self:event("death", a.id, a.x, a.y)
+  self:tally(a.type_id, CAUSE[cause] or "faults")
+  self:event("death", a.id, a.x, a.y, cause)
 end
 
 local function target_of(self, a, h)
@@ -364,11 +386,12 @@ function W:resolve()
   -- 0. Ants whose turn broke a machine rule die first. A dead ant's intentions are discarded.
   for i = 1, #ants do
     local a = ants[i]
-    if a.alive and a.doomed then self:kill(a) end
+    if a.alive and a.doomed then self:kill(a, "violation") end
   end
 
   -- 1. Bites, simultaneous (living ants only).
   local dmg = {}
+  local biter = {}   -- the lowest-id ant that bit each target gets the credit
   local egg_hit = {}
   for i = 1, #ants do
     local a = ants[i]
@@ -379,9 +402,10 @@ function W:resolve()
         a.crop = a.crop - r.cost_bite
         if kind == 1 then
           dmg[t.id] = (dmg[t.id] or 0) + a.bite
+          biter[t.id] = biter[t.id] or a
           self:event("bite", a.id, t.id, a.bite)
         else
-          egg_hit[t.id] = true
+          egg_hit[t.id] = egg_hit[t.id] or a
           self:event("bite_egg", a.id, t.id)
         end
       end
@@ -396,6 +420,7 @@ function W:resolve()
     if egg_hit[e.id] and e.alive then
       e.alive = false
       self:new_food(e.x, e.y, idiv(e.cost * r.egg_destroy_num, r.egg_destroy_den), 0, 0, 0)
+      self:tally(egg_hit[e.id].type_id, "eggs_killed")
       self:event("egg_destroyed", e.id)
     end
   end
@@ -403,7 +428,11 @@ function W:resolve()
   -- 1b. Ants at 0 hp die.
   for i = 1, #ants do
     local a = ants[i]
-    if a.alive and a.hp <= 0 then self:kill(a) end
+    if a.alive and a.hp <= 0 then
+      local b = biter[a.id]
+      if b and b.type_id ~= a.type_id then self:tally(b.type_id, "kills") end
+      self:kill(a, "bite")
+    end
   end
 
   -- 1c. Type-ID writes of the ants still alive.
@@ -435,7 +464,7 @@ function W:resolve()
         if n > 0 then
           p.cal = p.cal - n
           a.crop = a.crop + n
-          self.acquired[a.type_id] = (self.acquired[a.type_id] or 0) + n
+          self:tally(a.type_id, "eaten", n)
           self:event("eat", a.id, p.id, n)
         end
       end
@@ -472,7 +501,8 @@ function W:resolve()
         self.next_egg = self.next_egg + 1
         self.eggs[#self.eggs + 1] = e
         self.egg_by_id[e.id] = e
-        self:event("lay", a.id, e.id, cost)
+        self:tally(a.type_id, "laid")
+        self:event("lay", a.id, e.id, cost, e.x, e.y, e.hatch)
       end
     end
   end
@@ -504,7 +534,7 @@ function W:resolve()
         a.crop = 0
       else
         a.hp = a.hp - 1
-        if a.hp <= 0 then self:kill(a) end
+        if a.hp <= 0 then self:kill(a, "starve") end
       end
     end
   end
@@ -518,7 +548,7 @@ function W:resolve()
       local a = self:new_ant(e.colony, e.x, e.y, false, { brain = g.brain, speed = g.speed, strength = g.strength, stamina = g.stamina, sense = g.sense })
       a.stamp = e.stamp
       self.spawned[#self.spawned + 1] = a
-      a.spawn_type = e.mother_type
+      self:tally(e.mother_type, "hatched")
       self:event("hatch", e.id, a.id)
     end
   end
@@ -582,9 +612,11 @@ function W:resolve()
             a.since_kick = 0
             self.resets[#self.resets + 1] = a
             self:event("watchdog", a.id)
+            self:log(a, "engine: watchdog reset, no kick for " .. r.watchdog_turns .. " turns" .. (a.where and ", " .. a.where or ""))
           else
             self:event("watchdog_death", a.id)
-            self:kill(a)
+            self:log(a, "engine: watchdog fired and the ant could not pay for the reset" .. (a.where and ", " .. a.where or ""))
+            self:kill(a, "watchdog")
           end
         end
       end
@@ -595,7 +627,10 @@ function W:resolve()
   if tick == r.type_check_tick then
     for i = 1, #ants do
       local a = ants[i]
-      if a.alive and a.is_queen and a.type_id == 0 then self:kill(a) end
+      if a.alive and a.is_queen and a.type_id == 0 then
+        self:log(a, "engine: a Queen must have called set_type by now")
+        self:kill(a, "no_type")
+      end
     end
   end
 
@@ -629,27 +664,19 @@ function W:resolve()
   return self.result
 end
 
--- Per-type-ID stats for the tick just resolved: array of { type_id, alive, acquired, spawned },
--- ordered by type-ID.
-function W:stats()
-  local seen, order = {}, {}
-  local function row(t)
-    if not seen[t] then seen[t] = { t, 0, 0, 0 }; order[#order + 1] = t end
-    return seen[t]
+-- Per-colony totals for the result: the running score plus what is alive now.
+function W:final_score()
+  local out = {}
+  for i = 1, self.ncol do
+    local s, o = self.score[i], { alive = 0, held = 0 }
+    for _, k in ipairs { "eaten", "laid", "hatched", "kills", "eggs_killed", "bitten", "starved", "faults" } do o[k] = s[k] end
+    out[i] = o
   end
   for i = 1, #self.ants do
     local a = self.ants[i]
-    if a.alive then row(a.type_id)[2] = row(a.type_id)[2] + 1 end
+    local c = a.alive and self.col_of_type[a.type_id]
+    if c then out[c].alive = out[c].alive + 1; out[c].held = out[c].held + a.crop end
   end
-  for i = 1, #self.spawned do
-    local t = self.spawned[i].spawn_type
-    row(t)[4] = row(t)[4] + 1
-  end
-  -- Calories acquired: gather the type-IDs that ate (an ant may have died or changed type, still counted).
-  for t, v in pairs(self.acquired) do row(t)[3] = v end
-  table.sort(order)
-  local out = {}
-  for i = 1, #order do out[i] = seen[order[i]] end
   return out
 end
 

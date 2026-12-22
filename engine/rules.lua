@@ -85,4 +85,7 @@ R.food = {
 R.slot_cycles = 50
 R.slot_entry_cycles = 20
 
+R.log_max = 128             -- longest line the log slot takes
+R.log_lines_max = 20000     -- lines kept per colony per match; later ones are dropped
+
 return R
