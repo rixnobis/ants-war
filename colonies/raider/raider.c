@@ -112,8 +112,9 @@ static void worker_turn(int n) {
         }
         return;
     }
-    i = find(n, ANTS_SEEN_FOOD, 0);
-    if (i >= 0 && seen[i].amount >= 20) {
+    /* Skip patches that are all but empty; they grow back. */
+    for (i = 0; i < n && (seen[i].kind != ANTS_SEEN_FOOD || seen[i].amount < 20); i++) {}
+    if (i < n) {
         food_known = 1;
         food_x = me.x + seen[i].dx;
         food_y = me.y + seen[i].dy;

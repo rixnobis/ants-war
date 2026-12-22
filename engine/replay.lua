@@ -61,7 +61,7 @@ function P:tick(world)
       local p = a.pts
       born[#born + 1] = enc({ a.id, a.colony, a.level, a.x, a.y, a.hp, a.hp_max, a.crop,
         a.is_queen and 0 or a.crop_max, a.upkeep, a.type_id, p.brain, p.speed, p.strength, p.stamina, p.sense })
-    elseif a.alive and (a.x ~= a.rx or a.y ~= a.ry or a.hp ~= a.rhp or a.type_id ~= a.rtype
+    elseif a.type_id ~= a.rtype or a.alive and (a.x ~= a.rx or a.y ~= a.ry or a.hp ~= a.rhp or a.type_id ~= a.rtype
         or a.crop ~= math.max(0, a.rcrop - a.upkeep * times)) then
       ants[#ants + 1] = enc({ a.id, a.x, a.y, a.hp, a.crop, a.type_id })
     end

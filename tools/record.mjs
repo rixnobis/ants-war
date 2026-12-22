@@ -11,7 +11,8 @@ import { existsSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, extname, resolve } from "node:path";
+import { join, extname } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const A = Object.fromEntries(process.argv.slice(2).reduce((a, v, i, arr) => {
   if (v.startsWith("--")) a.push([v.slice(2), arr[i + 1] && !arr[i + 1].startsWith("--") ? arr[i + 1] : true]);
@@ -21,14 +22,17 @@ const replay = A.replay, out = A.out || "/tmp/match.mp4";
 const W = +A.width || 960, H = +A.height || 800, FPS = +A.fps || 30, STEP = +A.step || 1;
 const chromium = A.chromium || process.env.CHROMIUM || "/usr/bin/chromium";
 if (!replay) { console.error("need --replay"); process.exit(2); }
+if (!(STEP > 0 && Number.isFinite(STEP))) { console.error("--step must be a positive number"); process.exit(2); }
 
-const ROOT = resolve(new URL("..", import.meta.url).pathname);
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const MIME = { ".html": "text/html", ".js": "text/javascript", ".jsonl": "text/plain", ".json": "application/json", ".gz": "application/gzip" };
 
 const server = createServer(async (req, res) => {
   try {
     const path = decodeURIComponent(req.url.split("?")[0]);
-    const file = path === "/_replay" ? replay : join(ROOT, path.replace(/^\/+/, ""));
+    // The page needs these two files and nothing else.
+    const file = { "/_replay": replay, "/viewer/index.html": join(ROOT, "viewer/index.html") }[path];
+    if (!file) throw new Error("not served");
     const body = await readFile(file);
     res.writeHead(200, { "content-type": MIME[extname(file)] || "application/octet-stream" });
     res.end(body);
@@ -66,11 +70,21 @@ const ws = new WebSocket(page.webSocketDebuggerUrl);
 await new Promise((r) => (ws.onopen = r));
 ws.onmessage = (ev) => {
   const m = JSON.parse(ev.data);
-  if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); }
+  if (m.id && pending.has(m.id)) { pending.get(m.id).res(m); pending.delete(m.id); }
+};
+let gone = false;
+ws.onclose = () => {
+  gone = true;
+  for (const p of pending.values()) p.rej(new Error("the browser went away"));
+  pending.clear();
 };
 function cmd(method, params) {
   const id = ++msgId;
-  return new Promise((res) => { pending.set(id, res); ws.send(JSON.stringify({ id, method, params })); });
+  return new Promise((res, rej) => {
+    if (gone) return rej(new Error("the browser went away"));
+    pending.set(id, { res, rej });
+    ws.send(JSON.stringify({ id, method, params }));
+  });
 }
 async function evalJs(expression) {
   const r = await cmd("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
@@ -100,16 +114,14 @@ async function shoot(tick, part, file) {
 }
 async function closeBrowser() {
   ws.close();
-  const gone = new Promise((r) => proc.on("exit", r));
-  proc.kill();
-  await gone;
+  const ended = new Promise((r) => proc.on("exit", r));
+  if (proc.exitCode === null && proc.signalCode === null) { proc.kill(); await ended; }
   server.close();
   await rm(profile, { recursive: true, force: true });
 }
 
 if (A.still) {
-  await shoot(Math.min(ticks, +A.still) - 1, 0, out);
-  await closeBrowser();
+  try { await shoot(Math.min(ticks, +A.still) - 1, 0, out); } finally { await closeBrowser(); }
   process.exit(0);
 }
 
@@ -117,9 +129,13 @@ const from = (+A.from || 1) - 1, to = Math.min(ticks, +A.to || ticks) - 1;
 const frameDir = await mkdtemp(join(tmpdir(), "ants-frames-"));
 let f = 0;
 const next = () => join(frameDir, `f${String(f++).padStart(5, "0")}.png`);
-for (let at = from; at < to; at += STEP) await shoot(Math.floor(at), at - Math.floor(at), next());
-await shoot(to, 0, next());
-await closeBrowser();
+try {
+try {
+  for (let at = from; at < to; at += STEP) await shoot(Math.floor(at), at - Math.floor(at), next());
+  await shoot(to, 0, next());
+} finally {
+  await closeBrowser();
+}
 console.error(`${f} frames`);
 
 function run(cmd, args) {
@@ -137,4 +153,6 @@ if (A.gif) {
   await run("ffmpeg", ["-i", out, "-filter_complex",
     `${size},split[a][b];[a]palettegen=max_colors=64:stats_mode=diff[p];[b][p]paletteuse=dither=none:diff_mode=rectangle`, gif]);
 }
-await rm(frameDir, { recursive: true, force: true });
+} finally {
+  await rm(frameDir, { recursive: true, force: true });
+}

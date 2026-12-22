@@ -69,7 +69,7 @@ and `ants_bite(i)` take an index into the list of the latest `ants_sense` of the
 | an empty crop | costs 1 hp per tick, until the ant dies |
 | crop, eating speed | 300 + 150 x strength; 20 + 10 x strength per tick |
 | a rich patch / a lean patch | 3000 once / 600, growing back 1 every 2 ticks |
-| a dead ant | leaves 75% of its crop + 100 as food |
+| a dead ant | leaves 75% of (its crop + 100) as food |
 
 Eating fills the ant's own crop. The colony only grows when somebody carries food to the Queen and feeds
 her, because her crop is what pays for eggs. She starts with 10000 calories, about 16 workers. A

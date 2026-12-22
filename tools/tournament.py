@@ -42,7 +42,7 @@ def colony(path):
 
 def play(args, seats, seed, tag):
     cmd = [str(ROOT / "tools/run-match.sh"), "--redux", args.redux, "--seed", seed]
-    if args.max_ticks:
+    if args.max_ticks is not None:
         cmd += ["--max-ticks", str(args.max_ticks)]
     if args.out and args.replays:
         cmd += ["--out", str(Path(args.out) / "replays" / f"{tag}.jsonl.gz")]
