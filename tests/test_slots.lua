@@ -192,16 +192,16 @@ return function(T)
 
   T.test("slots: move is clamped to speed in the same direction and to the map", function()
     local w = H.world(2)
-    local a = H.worker(w, 1, 0, 0)          -- speed 16
+    local a = H.worker(w, 1, 0, 0)          -- speed 64
     local b = H.worker(w, 1, 32700, 0)
     w:begin_tick()
     local m = H.machine()
     H.slot(w, a, m, 5, 3000, 4000)
     H.slot(w, b, m, 5, 1000, 0)
     w:resolve()
-    T.eq(a.x, 9); T.eq(a.y, 12, "(3,4) scaled to length 15 or 16 stays on direction")
-    T.ok(a.x * a.x + a.y * a.y <= 16 * 16)
-    T.eq(b.x, 32716)
+    T.eq(a.x, 38); T.eq(a.y, 51, "(3,4) scaled to the speed stays on direction")
+    T.ok(a.x * a.x + a.y * a.y <= 64 * 64)
+    T.eq(b.x, 32764)
     w:begin_tick()
     H.slot(w, b, m, 5, 1000, 0)
     H.slot(w, a, m, 5, 0xffffff00, 0)     -- negative

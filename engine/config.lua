@@ -2,6 +2,7 @@
 -- command line or from a file name is ever pasted into Lua source: every value travels hex-encoded,
 -- one `key=value` per line, and is decoded here.
 --   seed=<hex>  out=<hex>  engine_dir=<hex>  max_ticks=<hex of decimal digits>   (max_ticks optional)
+--   log_dir=<hex>  swap=<hex of map or copy>                                       (both optional)
 --   colony=<hex name>:<hex exe path>:<hex sha256>[:<hex blob path>]                (one or more)
 local M = {}
 
@@ -10,7 +11,7 @@ local function unhex(s, what)
   return (s:gsub("%x%x", function(h) return string.char(tonumber(h, 16)) end))
 end
 
-local SINGLE = { seed = true, out = true, engine_dir = true, max_ticks = true }
+local SINGLE = { seed = true, out = true, engine_dir = true, max_ticks = true, log_dir = true, swap = true }
 
 function M.parse(text)
   if type(text) ~= "string" then error("config: no text", 0) end

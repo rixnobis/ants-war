@@ -1,11 +1,19 @@
-COLONIES := forager raider
+# Sample colonies. forager, raider and scout are C and need only a mipsel-none-elf GCC.
+# guardian is C++ against psyqo's maths and needs a nugget checkout: NUGGET=/path/to/nugget make guardian
+# (or set NUGGET and run `make all-colonies`). See colonies/guardian and sdk/psyqo.mk.
+COLONIES := forager raider scout
 
 all: $(COLONIES)
 
 $(COLONIES):
 	$(MAKE) -C colonies/$@
 
-clean:
-	for c in $(COLONIES); do $(MAKE) -C colonies/$$c clean; done
+guardian:
+	$(MAKE) -C colonies/guardian
 
-.PHONY: all clean $(COLONIES)
+all-colonies: $(COLONIES) guardian
+
+clean:
+	for c in $(COLONIES) guardian; do $(MAKE) -C colonies/$$c clean; done
+
+.PHONY: all all-colonies clean guardian $(COLONIES)

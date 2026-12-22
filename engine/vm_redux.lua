@@ -4,6 +4,7 @@
 local ffi = require("ffi")
 local Slots = require("slots")
 local R = require("rules")
+local AntMem = require("antmem")
 
 local V = {}
 V.__index = V
@@ -91,6 +92,7 @@ function V.new(config, world)
   self.loaded = nil
   self.cur = nil
   init_biu(self.mem)
+  self.images = AntMem.new(self.mem, config.swap)
 
   self.machine = setmetatable({ mem = self.mem, spad = self.spad, regs = self.regs }, Machine)
   -- Slot 0 is not registered: a store of 0 is a violation in the sandbox and never reaches the engine.
@@ -121,8 +123,8 @@ end
 -- Boot state: RAM zeroed, executable copied, registers zero except pc, gp, sp and SR.
 local function boot(self, ctx)
   local h = self:exe_for(ctx.ant.colony)
-  ffi.fill(ctx.ram, R.ram_size)
-  ffi.copy(ctx.ram + h.phys, h.payload, h.size)
+  self.images:clear(ctx.img)
+  ffi.copy(ctx.img.ram + h.phys, h.payload, h.size)
   ffi.fill(ctx.regs, ffi.sizeof("psxRegisters") + 8)
   local r = ffi.cast("psxRegisters*", ctx.regs)
   r.GPR.n.gp = h.gp
@@ -134,7 +136,7 @@ end
 function V:spawn(ant, scratch)
   local ctx = {
     ant = ant,
-    ram = ffi.new("uint8_t[?]", R.ram_size),
+    img = self.images:alloc(),
     spad = ffi.new("uint8_t[?]", R.spad_size),
     regs = ffi.new("uint8_t[?]", ffi.sizeof("psxRegisters") + 8),
     pc = 0,
@@ -154,13 +156,14 @@ end
 function V:destroy(ant)
   local ctx = self.ctx[ant.id]
   if self.loaded == ctx then self.loaded = nil end
+  self.images:free(ctx.img)
   self.ctx[ant.id] = nil
 end
 
 local function swap_out(self)
   local c = self.loaded
   if not c then return end
-  ffi.copy(c.ram, self.mem, R.ram_size)
+  self.images:swap_out(c.img)
   ffi.copy(c.spad, self.spad, R.spad_size)
   ffi.copy(c.regs, self.regs, REG_BYTES)
   c.pc = tonumber(self.regs.rawPC)
@@ -168,7 +171,7 @@ local function swap_out(self)
 end
 
 local function swap_in(self, c)
-  ffi.copy(self.mem, c.ram, R.ram_size)
+  self.images:swap_in(c.img)
   ffi.copy(self.spad, c.spad, R.spad_size)
   ffi.copy(self.regs_bytes, c.regs, REG_BYTES)
   self.regs.pc = c.pc          -- goes through setPC, which drops any pending branch
@@ -185,12 +188,21 @@ function V:run_turn(ant)
   local res = PCSX.runSlice { cycles = ant.cycles, sandbox = true }
   self.cur = nil
   if self.fatal then error("engine error: " .. self.fatal, 0) end
+  self.world:note(ant, res.status == "stopped" and "turn: ended by yield" or "turn: ran out of cycles")
   local region = Slots.resolve(res.pc, 1)
+  -- For the colony's log, if this turn turns out to be its last or the watchdog fires.
+  local cp0 = self.regs.CP0.r
+  ant.where = string.format("pc=%08x", tonumber(res.pc) % 4294967296)
+  if cp0[14] ~= 0 then
+    ant.where = string.format("%s, last exception: epc=%08x cause=%d badvaddr=%08x", ant.where,
+      tonumber(cp0[14]) % 4294967296, math.floor(tonumber(cp0[13]) % 128 / 4), tonumber(cp0[8]) % 4294967296)
+  end
   return res.violations or 0, region ~= "ram"
 end
 
 function V:shutdown()
   swap_out(self)
+  self.images:close()
   for n = 0, 255 do PCSX.execSlots[n] = nil end
 end
 

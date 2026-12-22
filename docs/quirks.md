@@ -21,7 +21,7 @@ listed here or in RULES.md (see the fairness terms in README.md).
   is a violation (read 0, write dropped, death at end of turn). (`engine/vm_redux.lua`: `V.new`.)
 - **Pc outside RAM at the end of a turn kills the ant.** This includes the scratchpad, which is
   data-accessible but not executable. (`engine/vm_redux.lua`: `run_turn`; `engine/slots.lua`: `resolve`.)
-- **Slot 0 is a violation; slots 15 to 255 return -1** and cost 50 cycles, with no violation.
+- **Slot 0 is a violation; slots 16 to 255 return -1** and cost 50 cycles, with no violation.
   Wrong-length `shout` returns -1 without a violation. (`engine/vm_redux.lua`: `V.new`; `engine/slots.lua`: `H[6]`.)
 - **Pointer checks cover the whole capacity, not the count.** `sense`, `listen` and `smell` check
   `min(max, cap)` entries even if fewer are written, so the buffer must be sized for the `max` you
@@ -34,6 +34,10 @@ listed here or in RULES.md (see the fairness terms in README.md).
   reset happens after the 8th unkicked turn has already run. (`engine/world.lua`: `resolve` step 7.)
 - **PS-EXE checks are only done by the Redux driver.** The mock VM used by some tests skips them.
   A forfeiting colony's Queen is removed without leaving a food patch. (`engine/match.lua`: `M.run`.)
+
+- **A turn cut off by the budget resumes in the middle next tick**, with whatever the ant had read last
+  tick still in its RAM. Actions it had already asked for were carried out; an `eat`, `feed` or `bite` it
+  asks for after resuming needs a new `sense` first. (`engine/world.lua`: `W:handle`.)
 
 ## Sensing and handles
 
@@ -49,7 +53,7 @@ listed here or in RULES.md (see the fairness terms in README.md).
 - **The carrying flag means crop > 0**, not "carrying food home". Eggs are reported at level 1.
   (`engine/world.lua`: `sense_full`.)
 - **The self record reports stat points, not stats.** `speed`, `brain` and the others are points.
-  The Queen reports speed points 0 although she moves 8 per tick (fixed stats, not 16 + 8 x
+  The Queen reports speed points 0 although she moves 16 per tick (fixed stats, not 64 + 12 x
   points); her `crop_max` is 0xffffffff. (`engine/rules.lua`: `R.queen.points`; `engine/world.lua`: `self_view`.)
 - **`set_type` takes effect at resolution**, after bites and deaths, so `self` shows the new
   value from the next tick. The match end check and the tick-16 Queen check use the value after
@@ -88,9 +92,19 @@ listed here or in RULES.md (see the fairness terms in README.md).
 
 - **The map edges are asymmetric by one unit.** The range is -32768 to 32767, so clamping at the
   edges is not mirror-symmetric. (`engine/rules.lua`: `map_min`, `map_max`.)
-- **Symmetry is within one unit.** Each rotated copy of a food group and each Queen position is
-  computed from a whole-degree sine table with its own rounding, so 3, 5 and 6 colony layouts are
-  symmetric to within one unit, not exactly. Colony counts must divide 360. (`engine/world.lua`: `polar`, `W.new`.)
+- **Nests are placed by rejection sampling** from the map's own PRNG: a random spot, kept if it is far
+  enough from the ones already placed, with the required distance shrinking every 64 tries so a crowded
+  map still fills. So nests are not mirror images and the colony count is not limited to divisors of 360,
+  up to 16. (`engine/world.lua`: `W.new`.)
+- **Home food distances are shared, angles are not.** Every colony's home patches sit at the same radii
+  (the k-th home patch of every nest is at the same radius, one random radius drawn per patch index) but each nest turns the whole set by its own random angle, so
+  the supply is equal and the layout differs. Wild patches are independent. (`engine/world.lua`: `W.new`.)
+- **A Queen is armoured against workers only.** A worker's bite is divided by `queen_armour` (4, rounded up)
+  against a Queen; a Queen biting a Queen is not reduced. (`engine/world.lua`: `resolve` step 1.)
+- **Orphan upkeep.** A living ant with a NONZERO type-ID that no living Queen carries pays `orphan_upkeep` (4)
+  times its upkeep. A type-ID 0 ant (a hatchling, or one that called `set_type(0)`) is never charged it,
+  though no Queen carries 0. A Queen counts for the type-ID she currently holds, so a fed orphan (feeding
+  is not colony-bound) is spared only once its type-ID matches a live Queen. (`engine/world.lua`: step 4.)
 
 ## End of match
 

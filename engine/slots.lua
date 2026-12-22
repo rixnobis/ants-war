@@ -1,4 +1,4 @@
--- The 14 exec-slot handlers. They talk to guest memory and registers only through a machine:
+-- The 15 exec-slot handlers. They talk to guest memory and registers only through a machine:
 --   m:read_bytes(region, offset, length) -> string      region is "ram" or "spad"
 --   m:write_bytes(region, offset, string)
 --   m:get_reg(name) -> unsigned 32-bit value             name is "a0".."a3"
@@ -152,6 +152,16 @@ H[13] = function(m, w, a)
 end
 
 H[14] = function(m, w, a) w:kick(a); return 0 end
+
+-- Debugging aid: a line of text for the colony's own log file. It has no effect on the match.
+H[15] = function(m, w, a)
+  local len = m:get_reg("a1")
+  if len < 1 or len > R.log_max then return BAD end
+  local region, off = S.resolve(m:get_reg("a0"), len)
+  if not region then return BAD end
+  w:log(a, m:read_bytes(region, off, len))
+  return 0
+end
 
 -- Cycle cost of a slot call: a fixed charge, plus a charge per entry written by sense/listen/smell.
 local LISTS = { [4] = true, [7] = true, [9] = true }

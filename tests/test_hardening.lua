@@ -292,10 +292,12 @@ return function(T)
       local p = Prng.new(seed .. "\0type-id")
       T.eq(w.type_ids[1], p:next_u32())
       T.eq(w.type_ids[2], p:next_u32())
-      -- the map stream starts at output 1: the queen phase is its first draw
-      local phase = Prng.new(seed):below(360)
-      local x, y = World.polar(Rules.queen_ring, phase)
-      T.eq(w.ants[1].x, x); T.eq(w.ants[1].y, y)
+      local one = H.world(1, seed, nil, true)
+      local map = Prng.new(seed)
+      local side = 2 * Rules.nest_range + 1
+      local ex = map:below(side) - Rules.nest_range
+      local ey = map:below(side) - Rules.nest_range
+      T.eq(one.ants[1].x, ex); T.eq(one.ants[1].y, ey)  -- the map's own stream lays the first nest
     end
   end)
 
@@ -395,6 +397,7 @@ local o = assert(io.open(%q, "w"))
 o:write(hex(c.seed), "\n", hex(c.out), "\n", hex(c.colonies[1].name), "\n", hex(c.colonies[1].exe_path), "\n",
   hex(c.colonies[1].sha256), "\n", tostring(c.max_ticks), "\n", #c.colonies, "\n")
 o:close()
+print("result outcome=draw colony=0 type_id=0 tick=0 reason=stub")
 ]], TEST_ROOT, dump))
     d:close()
     local fake = dir .. "/fake-redux"
@@ -410,7 +413,7 @@ o:close()
     local lines = {}
     for l in slurp(dump):gmatch("[^\n]+") do lines[#lines + 1] = l end
     T.eq(lines[1], hex(NASTY), "seed")
-    T.eq(lines[2], hex(NASTY .. "out"), "out")
+    T.ok(lines[2]:match("72" .. "65706c61792e6a736f6e6c$"), "engine out is the private replay path")  -- ...replay.jsonl
     local base = exe_name:match("[^/]*$"):gsub("%.ps%-exe$", "")
     T.eq(lines[3], hex(base), "colony name")
     T.eq(lines[4], hex(exe_name), "exe path")

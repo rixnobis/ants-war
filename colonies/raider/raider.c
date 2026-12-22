@@ -1,166 +1,251 @@
-/* Raider: the same food economy, but workers bite any ant that did not shout
- * the colony token. The Queen lays workers; workers haul
- * food home and feed the Queen. */
+/* Raider: workers, scouts, then soldiers.
+ *
+ * Nobody knows where the other nest is, only that nests lie in the middle of the map and far from each
+ * other. Three of the first eggs are scouts: fast ants with good eyes that walk a grid of the places where a
+ * nest can be. The one that sees a strange Queen goes home and shouts where she is. From then on every
+ * other egg is a soldier with that place in its orders. A soldier begs the Queen for a full crop, walks
+ * there and bites the enemy Queen until one of them is dead. A colony without a Queen lays no more eggs,
+ * and its workers starve four times as fast. */
 #include "ants.h"
+
+enum { WORKER, SCOUT, SOLDIER };
+
+typedef struct {
+    uint32_t type_id;
+    int16_t home_x, home_y;
+    int16_t enemy_x, enemy_y;
+    uint16_t serial;
+    uint8_t role;
+} orders;
+#define ORDERS ((const orders *)ANTS_SCRATCHPAD)
 
 static ants_self me;
 static ants_seen seen[32];
 static ants_heard heard[16];
-static uint8_t stamp[1024] __attribute__((aligned(4)));
-static uint32_t rng_state;
-static int heading_dx, heading_dy, heading_ttl;
 
-static int iabs(int v) { return v < 0 ? -v : v; }
+static void go(int x, int y) { ants_move(x - me.x, y - me.y); }
 
-static uint32_t rng(void) {
-    rng_state = rng_state * 1664525u + 1013904223u;
-    return rng_state >> 8;
+/* The nearest thing of a kind (and level, for ants) in sense range, or -1. */
+static int find(int n, int kind, int level) {
+    int i;
+    for (i = 0; i < n; i++)
+        if (seen[i].kind == kind && (!level || seen[i].level == level)) return i;
+    return -1;
 }
 
-static int in_contact(int dx, int dy) {
-    return (uint32_t)(dx * dx) + (uint32_t)(dy * dy) <= (uint32_t)(ANTS_CONTACT * ANTS_CONTACT);
-}
-
-/* Move toward (dx, dy), limited to the ant's top speed. */
-static void walk(int dx, int dy) {
-    int lim = 16 + 8 * me.speed;
-    int m = iabs(dx) > iabs(dy) ? iabs(dx) : iabs(dy);
-    if (m > lim) {
-        dx = dx * lim / m;
-        dy = dy * lim / m;
-    }
-    ants_move(dx, dy);
-}
-
-static void wander(void) {
-    if (heading_ttl <= 0) {
-        uint32_t r = rng();
-        int lim = 16 + 8 * me.speed;
-        heading_dx = (int)(r % 3) - 1;
-        heading_dy = (int)((r >> 4) % 3) - 1;
-        if (!heading_dx && !heading_dy) heading_dx = 1;
-        heading_dx *= lim;
-        heading_dy *= lim;
-        heading_ttl = 8 + (int)((r >> 8) & 15);
-    }
-    heading_ttl--;
-    ants_move(heading_dx, heading_dy);
-}
+/* What we shout to our Queen. The first word is the type-ID, scrambled, so that a stranger who does not
+ * know it can neither get fed nor send our soldiers somewhere else. */
+typedef struct {
+    uint32_t word;
+    int16_t x, y;
+} message;
+#define BEG 0x5241u
+#define FOUND 0x5143u
+static uint32_t word(uint32_t what) { return ORDERS->type_id * 2654435761u ^ what; }
 
 static void queen_turn(void) {
-    static uint32_t laid_tick;
-    ants_genome g = {2, 3, 3, 1, 2, 0, 0, 0};
-    /* The scrimmage engine writes the type-ID at scratchpad offset 0. */
-    ants_set_type(*(uint32_t *)ANTS_SCRATCHPAD);
-    if (me.store > 700 && me.tick - laid_tick >= 6) {
-        *(uint32_t *)stamp = *(uint32_t *)ANTS_SCRATCHPAD;
-        *(int16_t *)(stamp + 4) = me.x;
-        *(int16_t *)(stamp + 6) = me.y;
-        if (ants_lay(&g, stamp) == 0) laid_tick = me.tick;
+    static uint8_t stamp[1024] __attribute__((aligned(4)));
+    static uint32_t serial, laid;
+    static const ants_genome worker = {.brain = 2, .speed = 5, .strength = 3, .stamina = 1, .sense = 2};
+    static const ants_genome scout = {.brain = 1, .speed = 14, .strength = 1, .stamina = 2, .sense = 12};
+    static const ants_genome soldier = {.brain = 1, .speed = 8, .strength = 15, .stamina = 5, .sense = 1};
+    static int enemy_known, enemy_x, enemy_y;
+    int n = ants_listen(heard, 16), seen_n, i, j;
+    int is_soldier = enemy_known && serial >= 8 && serial % 2 == 0;
+
+    for (i = 0; i < n; i++) {
+        const message *m = (const message *)heard[i].data;
+        if (heard[i].length != sizeof *m || m->word != word(FOUND)) continue;
+        enemy_known = 1;
+        enemy_x = m->x;
+        enemy_y = m->y;
+    }
+
+    if (me.store > (is_soldier ? 2200u : 1500u) && me.tick >= laid + 12) {
+        orders *o = (orders *)stamp;
+        o->type_id = ORDERS->type_id;
+        o->home_x = me.x;
+        o->home_y = me.y;
+        o->enemy_x = enemy_x;
+        o->enemy_y = enemy_y;
+        o->serial = ++serial;
+        o->role = is_soldier ? SOLDIER : serial >= 3 && serial <= 5 ? SCOUT : WORKER;
+        ants_lay(o->role == SOLDIER ? &soldier : o->role == SCOUT ? &scout : &worker, stamp);
+        laid = me.tick;
+    }
+
+    /* Feed whoever begs with the right word and stands where the shout came from. */
+    for (i = 0; i < n; i++) {
+        if (heard[i].length != sizeof(message) || ((message *)heard[i].data)->word != word(BEG)) continue;
+        seen_n = ants_sense(seen, 32);
+        for (j = 0; j < seen_n; j++) {
+            if (seen[j].kind == ANTS_SEEN_ANT && seen[j].dx == heard[i].dx && seen[j].dy == heard[i].dy &&
+                ants_near(seen[j].dx, seen[j].dy) && me.store > 900) {
+                ants_feed(j, 500);
+                return;
+            }
+        }
     }
 }
 
-/* Shouts carry the colony token, so friends can tell each other apart from
- * strangers: u32 token, s16 food dx, s16 food dy, u8 food flag. */
-typedef struct {
-    uint32_t token;
-    int16_t fdx, fdy;
-    uint8_t has_food;
-} __attribute__((packed)) raider_msg;
-
-static int is_friend(const ants_seen *s, int n_heard, uint32_t token) {
-    int i;
-    for (i = 0; i < n_heard; i++) {
-        const raider_msg *m = (const raider_msg *)heard[i].data;
-        int dx = heard[i].dx - s->dx, dy = heard[i].dy - s->dy;
-        if (heard[i].length < sizeof(raider_msg)) continue;
-        if (m->token != token) continue;
-        if (iabs(dx) <= 2 * ANTS_CONTACT && iabs(dy) <= 2 * ANTS_CONTACT) return 1;
+/* Home, or wherever the Queen is close enough to hear. Returns 1 once she has been told: upkeep is paid
+ * before the shout, so an ant that is nearly empty may not have been heard. */
+static int report(int x, int y) {
+    message m = {word(FOUND), (int16_t)x, (int16_t)y};
+    int dx = ORDERS->home_x - me.x, dy = ORDERS->home_y - me.y;
+    if (dx > -2048 && dx < 2048 && dy > -2048 && dy < 2048) {
+        ants_shout(&m, sizeof m);
+        return me.crop >= 16;
     }
+    ants_move(dx, dy);
     return 0;
 }
 
-static void worker_turn(void) {
-    uint32_t type_id = *(uint32_t *)ANTS_SCRATCHPAD;
-    uint32_t token = (type_id * 2654435761u) ^ 0xa5a5a5a5u;
-    int qx = *(int16_t *)(ANTS_SCRATCHPAD + 4) - me.x;
-    int qy = *(int16_t *)(ANTS_SCRATCHPAD + 6) - me.y;
-    int n, nh, i, nearest_food = -1, queen = -1;
-    int full = me.crop * 4 >= me.crop_max * 3;
-    int fdx = 0, fdy = 0, have_target = 0;
-    raider_msg msg;
+/* A strange Queen in sight? Then remember where. */
+static int enemy_known, enemy_x, enemy_y;
+static void look_for_enemy(int n) {
+    int i = find(n, ANTS_SEEN_ANT, ANTS_LEVEL_QUEEN);
+    if (i < 0 || ants_near(me.x + seen[i].dx - ORDERS->home_x, me.y + seen[i].dy - ORDERS->home_y)) return;
+    enemy_known = 1;
+    enemy_x = me.x + seen[i].dx;
+    enemy_y = me.y + seen[i].dy;
+}
 
-    ants_set_type(type_id);
-    n = ants_sense(seen, 32);
-    nh = ants_listen(heard, 16);
+/* Walk a grid of 7 by 7 points, 1.5 apart, over the area where nests can be (4.5 around the centre). Points
+ * within 5.5 of home are left out, because no nest is that close to another. */
+static void scout_turn(int n) {
+    static int at = -1, told, left, eating;
+    int i;
 
-    for (i = 0; i < n; i++) {
-        if (seen[i].kind == ANTS_SEEN_FOOD && nearest_food < 0) nearest_food = i;
-        if (seen[i].kind == ANTS_SEEN_ANT && seen[i].level == ANTS_LEVEL_QUEEN &&
-            in_contact(seen[i].dx, seen[i].dy) && queen < 0 && is_friend(&seen[i], nh, token))
-            queen = i;
-    }
-
-    /* Bite one stranger in contact. */
-    for (i = 0; i < n; i++) {
-        if (seen[i].kind == ANTS_SEEN_ANT && in_contact(seen[i].dx, seen[i].dy) &&
-            !is_friend(&seen[i], nh, token)) {
-            ants_bite(i);
-            break;
-        }
-    }
-
-    msg.token = token;
-    msg.fdx = msg.fdy = 0;
-    msg.has_food = 0;
-    if (nearest_food >= 0) {
-        fdx = seen[nearest_food].dx;
-        fdy = seen[nearest_food].dy;
-        msg.fdx = (int16_t)fdx;
-        msg.fdy = (int16_t)fdy;
-        msg.has_food = 1;
-        have_target = 1;
-    }
-    ants_shout(&msg, sizeof msg);
-
-    if (have_target && !full && me.crop < me.crop_max && in_contact(fdx, fdy)) {
-        ants_eat(nearest_food);
-        return;
-    }
-
-    if (full) {
-        if (queen >= 0)
-            ants_feed(queen, me.crop > 10 ? me.crop - 10 : me.crop);
-        else
-            walk(qx, qy);
-        return;
-    }
-
-    if (have_target) {
-        walk(fdx, fdy);
-        return;
-    }
-
-    for (i = 0; i < nh; i++) {
-        const raider_msg *m = (const raider_msg *)heard[i].data;
-        if (heard[i].length >= sizeof(raider_msg) && m->token == token && m->has_food) {
-            walk(heard[i].dx + m->fdx, heard[i].dy + m->fdy);
+    look_for_enemy(n);
+    if (me.crop < 210) eating = 1;
+    if (me.crop > 400) eating = 0;
+    if (eating) {
+        for (i = 0; i < n && (seen[i].kind != ANTS_SEEN_FOOD || seen[i].amount < 20); i++) {}
+        if (i < n) {
+            if (ants_near(seen[i].dx, seen[i].dy)) ants_eat(i);
+            ants_move(seen[i].dx, seen[i].dy);
             return;
         }
     }
-    wander();
+    if (enemy_known && !told) {
+        told = report(enemy_x, enemy_y);
+        return;
+    }
+    if (at < 0) at = ORDERS->serial * 16 % 49; /* the scouts start on different parts of the grid */
+    for (left = 49; left > 0; left--) {
+        int row = at / 7, col = row & 1 ? 6 - at % 7 : at % 7;
+        int x = (col - 3) * 6144, y = (row - 3) * 6144;
+        int hx = (x - ORDERS->home_x) / 64, hy = (y - ORDERS->home_y) / 64;
+        if (hx * hx + hy * hy >= 352 * 352 && !ants_near(x - me.x, y - me.y)) {
+            go(x, y);
+            return;
+        }
+        at = (at + 1) % 49;
+    }
+}
+
+static void worker_turn(int n) {
+    static int hauling, food_known, food_x, food_y, target_known, target_x, target_y;
+    int i;
+
+    look_for_enemy(n);
+    if (me.crop + 50 >= me.crop_max) hauling = 1;
+    if (me.crop <= 150) hauling = 0;
+    if (hauling) {
+        i = find(n, ANTS_SEEN_ANT, ANTS_LEVEL_QUEEN);
+        if (i >= 0 && ants_near(seen[i].dx, seen[i].dy)) {
+            if (me.crop > 150) ants_feed(i, me.crop - 150);
+            if (enemy_known) report(enemy_x, enemy_y);
+        } else {
+            go(ORDERS->home_x, ORDERS->home_y);
+        }
+        return;
+    }
+    /* Skip patches that are all but empty; they grow back. */
+    for (i = 0; i < n && (seen[i].kind != ANTS_SEEN_FOOD || seen[i].amount < 20); i++) {}
+    if (i < n) {
+        food_known = 1;
+        food_x = me.x + seen[i].dx;
+        food_y = me.y + seen[i].dy;
+        if (ants_near(seen[i].dx, seen[i].dy)) {
+            ants_eat(i);
+        } else {
+            go(food_x, food_y);
+        }
+        return;
+    }
+    if (food_known && !ants_near(food_x - me.x, food_y - me.y)) {
+        go(food_x, food_y);
+        return;
+    }
+    food_known = 0;
+    if (!target_known || ants_near(target_x - me.x, target_y - me.y)) {
+        int r = 3 * ANTS_ONE + ORDERS->serial * (ANTS_ONE / 16);
+        target_x = ORDERS->home_x + ants_rand_range(-r, r);
+        target_y = ORDERS->home_y + ants_rand_range(-r, r);
+        if (target_x < -32000 || target_x > 32000 || target_y < -32000 || target_y > 32000) target_x = target_y = 0;
+        target_known = 1;
+    }
+    go(target_x, target_y);
+}
+
+static void soldier_turn(int n) {
+    static int marching, waited, x, y;
+    int near_home = ants_near(ORDERS->home_x - me.x, ORDERS->home_y - me.y);
+    int i;
+
+    if (!marching) {
+        /* Beg until the crop holds enough for the trip, but do not wait for ever. */
+        if (me.crop >= 800 || ++waited > 60 || !near_home) {
+            marching = 1;
+            x = ORDERS->enemy_x;
+            y = ORDERS->enemy_y;
+        } else {
+            message m = {word(BEG), 0, 0};
+            ants_shout(&m, sizeof m);
+            return;
+        }
+    }
+
+    i = find(n, ANTS_SEEN_ANT, ANTS_LEVEL_QUEEN);
+    if (i >= 0 && !ants_near(me.x + seen[i].dx - ORDERS->home_x, me.y + seen[i].dy - ORDERS->home_y)) {
+        if (ants_near(seen[i].dx, seen[i].dy)) ants_bite(i);
+        ants_move(seen[i].dx, seen[i].dy); /* stay on her if she walks */
+        return;
+    }
+    i = find(n, ANTS_SEEN_FOOD, 0);
+    if (i >= 0 && me.crop < 400) {
+        if (ants_near(seen[i].dx, seen[i].dy)) ants_eat(i);
+        ants_move(seen[i].dx, seen[i].dy);
+        return;
+    }
+    if (ants_near(x - me.x, y - me.y)) {
+        /* She moved away, or is dead and there is a third colony. Look around, wider every time. */
+        static int r = ANTS_ONE;
+        x = ORDERS->enemy_x + ants_rand_range(-r, r);
+        y = ORDERS->enemy_y + ants_rand_range(-r, r);
+        if (x < -32000 || x > 32000 || y < -32000 || y > 32000) x = y = 0;
+        r += ANTS_ONE / 4;
+    }
+    go(x, y);
 }
 
 int main(void) {
+    ants_srand(ORDERS->serial);
     for (;;) {
         ants_kick();
         ants_self_get(&me);
-        if (rng_state == 0) rng_state = (uint32_t)(me.x * 31 + me.y * 17) ^ 0x9e3779b9u;
-        rng_state += me.tick;
-        if (me.level == ANTS_LEVEL_QUEEN)
-            { raider_msg q; q.token = (*(uint32_t *)ANTS_SCRATCHPAD * 2654435761u) ^ 0xa5a5a5a5u; q.fdx = q.fdy = 0; q.has_food = 0; queen_turn(); ants_shout(&q, sizeof q); }
-        else
-            worker_turn();
+        ants_set_type(ORDERS->type_id);
+        if (me.level == ANTS_LEVEL_QUEEN) {
+            queen_turn();
+        } else if (ORDERS->role == SCOUT) {
+            scout_turn(ants_sense(seen, 32));
+        } else if (ORDERS->role == SOLDIER) {
+            soldier_turn(ants_sense(seen, 32));
+        } else {
+            worker_turn(ants_sense(seen, 32));
+        }
         ants_yield();
     }
 }

@@ -13,8 +13,9 @@ R.map_min = -32768          -- [-8.0, +8.0)
 R.map_max = 32767
 R.contact = 256             -- 0.0625
 R.shout_radius = 4096       -- 1.0
-R.queen_ring = 16384        -- 4.0
-R.max_colonies_divisor = 360 -- colony count must divide this (angles are whole degrees)
+R.nest_range = 18432        -- nests lie within 4.5 of the centre on both axes
+R.nest_apart = 28672        -- and at least 7.0 from each other, or less when they do not fit
+R.max_colonies = 16
 
 -- Guest address space
 R.ram_size = 0x200000
@@ -31,20 +32,28 @@ R.points_max = 30
 R.worker_level = 1
 R.queen_level = 4
 R.brain_base, R.brain_per = 2000, 1000
-R.speed_base, R.speed_per = 16, 8
+R.speed_base, R.speed_per = 64, 12
 R.bite_base, R.bite_per = 1, 1
-R.crop_base, R.crop_per = 200, 100
+R.queen_armour = 4            -- a worker's bite does this many times less damage to a Queen, rounded up
+R.crop_base, R.crop_per = 300, 150
 R.eat_base, R.eat_per = 20, 10
 R.hp_base, R.hp_per = 10, 5
 R.sense_base, R.sense_per = 1024, 256
 R.upkeep_base = 1
 R.upkeep_div = 16
+R.orphan_upkeep = 4           -- workers pay this many times over while no living Queen carries their type-ID
+R.lifespan = 2000             -- a worker this many ticks old dies; Queens do not age
+
+-- Winter: from this tick nothing regrows, and every upkeep is multiplied by 2, then by 3 after another
+-- winter_step ticks, and so on, so two colonies that leave each other alone cannot stall a match.
+R.winter = 6000
+R.winter_step = 1000
 
 -- Queen (fixed stats). Self reports points: speed 8 is not 16 + 8k, so it reports 0.
 R.queen = {
-  cycles = 20000, speed = 8, strength = 5, hp = 100, sense = 2048, upkeep = 4,
+  cycles = 20000, speed = 16, strength = 5, bite = 16, hp = 400, sense = 2048, upkeep = 4,
   crop_max = 0xffffffff,
-  points = { brain = 18, speed = 0, strength = 5, stamina = 18, sense = 4 },
+  points = { brain = 18, speed = 0, strength = 5, stamina = 30, sense = 4 },
   start_store = 10000,       -- chosen
 }
 
@@ -58,8 +67,8 @@ R.death_num, R.death_den, R.death_add = 75, 100, 100
 R.egg_destroy_num, R.egg_destroy_den = 85, 100
 
 -- Eggs
-R.hatch_crop = 100            -- a hatchling starts with 100 calories in its crop, out of the egg body cost
-R.egg_base, R.egg_per_point = 100, 20
+R.hatch_crop = 200            -- a hatchling starts with this many calories in its crop, out of the egg body cost
+R.egg_base, R.egg_per_point = 300, 20   -- the base covers the body (death_add) and hatch_crop, so an egg never pays for itself
 R.hatch_base, R.hatch_div = 50, 10
 
 -- List limits
@@ -74,15 +83,20 @@ R.pher_start, R.pher_decay, R.pher_cap = 255, 1, 4096
 R.watchdog_turns = 8
 R.watchdog_cost = 50
 
--- Food placement (chosen). Groups are replicated once per colony by rotation.
+-- Food placement (chosen). "home" patches lie around every nest at the same distances, turned by an angle
+-- of the colony's own; "wild" ones lie anywhere. All counts are per colony.
 R.food = {
-  rich_groups = 8, rich_calories = 3000,
-  lean_groups = 12, lean_cap = 300, lean_regrow_period = 5, lean_regrow_amount = 1,
-  radius_min = 4096, radius_max = 24576,
+  rich_calories = 3000,
+  lean_cap = 600, lean_regrow_period = 2, lean_regrow_amount = 1,
+  home_rich = 5, home_lean = 7, home_min = 3072, home_max = 12288,
+  wild_rich = 3, wild_lean = 5, wild_range = 30720,
 }
 
 -- Slot cycle cost: per call, and per entry written by sense, listen or smell.
 R.slot_cycles = 50
 R.slot_entry_cycles = 20
+
+R.log_max = 128             -- longest line the log slot takes
+R.log_lines_max = 20000     -- lines kept per colony per match; later ones are dropped
 
 return R

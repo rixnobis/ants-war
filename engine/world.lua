@@ -56,7 +56,7 @@ W.polar = polar
 -- colonies: array of { name = ... }. Returns a world at tick 0 (the first tick is rules.tick_first).
 function W.new(rules, seed, colonies)
   local n = #colonies
-  assert(n >= 1 and rules.max_colonies_divisor % n == 0, "colony count must divide 360")
+  assert(n >= 1 and n <= rules.max_colonies, "too many colonies")
   local self = setmetatable({}, W)
   self.rules = rules
   self.prng = Prng.new(seed)
@@ -67,7 +67,7 @@ function W.new(rules, seed, colonies)
   self.next_ant, self.next_egg, self.next_food = 1, 1, 1
   self.audible = {}
   self.events, self.spawned, self.resets, self.died = {}, {}, {}, {}
-  self.acquired = {}   -- type_id -> calories eaten this tick (read through stats())
+  self.log_lines = {}  -- what the ants wrote with the log slot this tick, plus the engine's own notes
   self.result = nil
 
   -- Type-IDs: random, nonzero, distinct, from a stream of their own so the map reveals nothing about them.
@@ -83,35 +83,66 @@ function W.new(rules, seed, colonies)
     self.type_ids[i] = t
   end
 
-  -- Queens on the ring, evenly spaced, with a seeded phase.
-  local phase = self.prng:below(360)
-  local step = idiv(360, n)
+  -- Totals per colony, credited to the colony whose type-ID the ant carries when it happens.
+  self.score, self.col_of_type, self.notes = {}, {}, {}
   for i = 1, n do
-    local x, y = polar(rules.queen_ring, phase + (i - 1) * step)
-    self:new_ant(i, x, y, true)
+    self.score[i] = { eaten = 0, laid = 0, hatched = 0, kills = 0, eggs_killed = 0, bitten = 0, starved = 0, aged = 0, faults = 0 }
+    self.col_of_type[self.type_ids[i]] = i
+    self.notes[i] = {}
   end
 
-  -- Food groups replicated by rotation, one copy per colony.
-  local f = rules.food
-  local function group(rich)
-    local r = f.radius_min + self.prng:below(f.radius_max - f.radius_min + 1)
-    local deg = self.prng:below(360)
-    for k = 0, n - 1 do
-      local x, y = polar(r, deg + k * step)
-      if rich then
-        self:new_food(x, y, f.rich_calories, 0, 0, 0)
-      else
-        self:new_food(x, y, f.lean_cap, f.lean_cap, f.lean_regrow_period, f.lean_regrow_amount)
-      end
+  -- Nests: anywhere in the middle of the map, but well apart. The distance asked for shrinks slowly, so
+  -- any number of colonies finds a place in the end.
+  local nests, apart, tries = {}, rules.nest_apart, 0
+  while #nests < n do
+    local side = 2 * rules.nest_range + 1
+    local x, y = self.prng:below(side) - rules.nest_range, self.prng:below(side) - rules.nest_range
+    local ok = true
+    for i = 1, #nests do
+      local dx, dy = nests[i][1] - x, nests[i][2] - y
+      if dx * dx + dy * dy < apart * apart then ok = false; break end
+    end
+    if ok then nests[#nests + 1] = { x, y } end
+    tries = tries + 1
+    if tries % 64 == 0 then
+      -- Start over: the ones already placed may be what leaves no room.
+      if #nests < n then nests, apart = {}, idiv(apart * 15, 16) end
     end
   end
-  for _ = 1, f.rich_groups do group(true) end
-  for _ = 1, f.lean_groups do group(false) end
+  for i = 1, n do self:new_ant(i, nests[i][1], nests[i][2], true) end
+
+  local f = rules.food
+  local function patch(rich, x, y)
+    x, y = clamp(x, rules.map_min, rules.map_max), clamp(y, rules.map_min, rules.map_max)
+    if rich then
+      self:new_food(x, y, f.rich_calories, 0, 0, 0)
+    else
+      self:new_food(x, y, f.lean_cap, f.lean_cap, f.lean_regrow_period, f.lean_regrow_amount)
+    end
+  end
+  local turn = {}
+  for i = 1, n do turn[i] = self.prng:below(360) end
+  for k = 1, f.home_rich + f.home_lean do
+    local r = f.home_min + self.prng:below(f.home_max - f.home_min + 1)
+    local deg = self.prng:below(360)
+    for i = 1, n do
+      local x, y = polar(r, deg + turn[i])
+      patch(k <= f.home_rich, nests[i][1] + x, nests[i][2] + y)
+    end
+  end
+  for k = 1, n * (f.wild_rich + f.wild_lean) do
+    local side = 2 * f.wild_range + 1
+    local x, y = self.prng:below(side) - f.wild_range, self.prng:below(side) - f.wild_range
+    patch(k <= n * f.wild_rich, x, y)
+  end
   return self
 end
 
 function W:new_food(x, y, cal, cap, period, amount)
-  local p = { id = self.next_food, x = x, y = y, cal = cal, cap = cap, period = period, amount = amount, alive = true }
+  local p = {
+    id = self.next_food, x = x, y = y, cal = cal, cap = cap, period = period, amount = amount, alive = true,
+    kind = self.tick < self.rules.tick_first and (cap > 0 and 2 or 1) or 3,   -- rich, lean, or left by a death
+  }
   self.next_food = self.next_food + 1
   self.food[#self.food + 1] = p
   self.food_by_id[p.id] = p
@@ -143,7 +174,7 @@ function W:new_ant(colony, x, y, queen, pts)
   if queen then
     local q = r.queen
     a.level, a.pts = r.queen_level, q.points
-    a.cycles, a.speed, a.strength, a.bite, a.eat = q.cycles, q.speed, q.points.strength, 1 + q.strength, r.eat_base + r.eat_per * q.strength
+    a.cycles, a.speed, a.strength, a.bite, a.eat = q.cycles, q.speed, q.points.strength, q.bite, r.eat_base + r.eat_per * q.strength
     a.hp, a.hp_max, a.sense, a.upkeep = q.hp, q.hp, q.sense, q.upkeep
     a.crop, a.crop_max = q.start_store, q.crop_max
   else
@@ -176,11 +207,26 @@ function W:begin_tick()
   compact(self.food, self.food_by_id)
   self.tick = self.tick + 1
   self.events, self.spawned, self.resets, self.died = {}, {}, {}, {}
-  self.acquired = {}
+  self.log_lines = {}
   for i = 1, #self.ants do self.ants[i].int = {}; self.ants[i].cache = {} end
 end
 
 function W:event(...) self.events[#self.events + 1] = { ... } end
+
+function W:tally(type_id, what, n)
+  local c = self.col_of_type[type_id]
+  if c then self.score[c][what] = self.score[c][what] + (n or 1) end
+end
+
+-- Counts of what the ants tried and how it went, for the summary at the end of the colony's log.
+function W:note(a, what)
+  local c = self.notes[a.colony]
+  if not c[what] then c[what] = 0; c[#c + 1] = what end
+  c[what] = c[what] + 1
+end
+
+-- One line for the colony's log file. Nothing in a match can read it.
+function W:log(a, text) self.log_lines[#self.log_lines + 1] = { a = a, text = text } end
 
 -- Queries (read the tick-start state; nothing mutates until resolve) ---------------------------
 
@@ -320,8 +366,9 @@ function W:intend_bite(a, h) a.int.bite = h end
 function W:intend_lay(a, genome, stamp) a.int.lay = { genome = genome, stamp = stamp } end
 function W:kick(a) a.int.kicked = true end
 
-function W:flag_violation(a, count, badpc)
+function W:flag_violation(a, count, badpc, where)
   a.doomed = true
+  self:log(a, "engine: killed for " .. (count > 0 and count .. " access(es) outside its memory" or "leaving RAM") .. (where and ", " .. where or ""))
   self:event("violation", a.id, count, badpc and 1 or 0)
 end
 
@@ -329,31 +376,42 @@ end
 
 local function death_food(rules, crop) return idiv((crop + rules.death_add) * rules.death_num, rules.death_den) end
 
-function W:kill(a)
+-- cause: "bite", "starve", "age", "violation", "watchdog" or "no_type".
+local CAUSE = { bite = "bitten", starve = "starved", age = "aged" }
+function W:kill(a, cause)
   if not a.alive then return end
   a.alive = false
   a.hp = 0
   self.died[#self.died + 1] = a
   local cal = death_food(self.rules, a.crop)
   self:new_food(a.x, a.y, cal, 0, 0, 0)
-  self:event("death", a.id, a.x, a.y)
+  self:tally(a.type_id, CAUSE[cause] or "faults")
+  self:event("death", a.id, a.x, a.y, cause)
+  if a.is_queen then self:log(a, "engine: the Queen died (" .. cause .. ")") end
 end
 
-local function target_of(self, a, h)
+-- What an action's handle points at, or nil when the action comes to nothing (noted for the log).
+local KIND = { "an ant", "an egg", "food" }
+local function target_of(self, a, h, what, want1, want2)
   local e = self:handle(a, h)
-  if not e then return nil end
+  if not e then self:note(a, what .. ": the handle is not from this tick's sense"); return nil end
   local t = e.ref
-  if not t.alive then return nil end
+  if not t.alive then self:note(a, what .. ": the target was gone"); return nil end
+  if e.kind ~= want1 and e.kind ~= want2 then self:note(a, what .. ": not possible on " .. KIND[e.kind]); return nil end
+  local dx, dy, c = t.x - a.x, t.y - a.y, self.rules.contact
+  if dx * dx + dy * dy > c * c then self:note(a, what .. ": the target was out of contact"); return nil end
   return e.kind, t
-end
-
-local function in_contact(a, t, rules)
-  local dx, dy = t.x - a.x, t.y - a.y
-  return dx * dx + dy * dy <= rules.contact * rules.contact
 end
 
 local function feed_received(sent, lossnum, lossden)
   return sent - idiv(sent * lossnum, lossden)
+end
+
+-- How many times its normal upkeep every ant pays this tick.
+function W:upkeep_times()
+  local r = self.rules
+  if self.tick < r.winter then return 1 end
+  return 2 + idiv(self.tick - r.winter, r.winter_step)
 end
 
 function W:resolve()
@@ -364,24 +422,31 @@ function W:resolve()
   -- 0. Ants whose turn broke a machine rule die first. A dead ant's intentions are discarded.
   for i = 1, #ants do
     local a = ants[i]
-    if a.alive and a.doomed then self:kill(a) end
+    if a.alive and a.doomed then self:kill(a, "violation") end
   end
 
   -- 1. Bites, simultaneous (living ants only).
   local dmg = {}
+  local biter = {}   -- the lowest-id ant that bit each target gets the credit
   local egg_hit = {}
   for i = 1, #ants do
     local a = ants[i]
     local h = a.alive and a.int.bite
     if h then
-      local kind, t = target_of(self, a, h)
-      if kind and kind ~= 3 and in_contact(a, t, r) and a.crop >= r.cost_bite then
+      local kind, t = target_of(self, a, h, "bite", 1, 2)
+      if kind and a.crop < r.cost_bite then
+        self:note(a, "bite: could not pay")
+      elseif kind then
+        self:note(a, "bite: done")
         a.crop = a.crop - r.cost_bite
         if kind == 1 then
-          dmg[t.id] = (dmg[t.id] or 0) + a.bite
-          self:event("bite", a.id, t.id, a.bite)
+          local hurt = a.bite
+          if t.is_queen and not a.is_queen then hurt = idiv(hurt + r.queen_armour - 1, r.queen_armour) end
+          dmg[t.id] = (dmg[t.id] or 0) + hurt
+          biter[t.id] = biter[t.id] or a
+          self:event("bite", a.id, t.id, hurt)
         else
-          egg_hit[t.id] = true
+          egg_hit[t.id] = egg_hit[t.id] or a
           self:event("bite_egg", a.id, t.id)
         end
       end
@@ -396,6 +461,7 @@ function W:resolve()
     if egg_hit[e.id] and e.alive then
       e.alive = false
       self:new_food(e.x, e.y, idiv(e.cost * r.egg_destroy_num, r.egg_destroy_den), 0, 0, 0)
+      self:tally(egg_hit[e.id].type_id, "eggs_killed")
       self:event("egg_destroyed", e.id)
     end
   end
@@ -403,7 +469,11 @@ function W:resolve()
   -- 1b. Ants at 0 hp die.
   for i = 1, #ants do
     local a = ants[i]
-    if a.alive and a.hp <= 0 then self:kill(a) end
+    if a.alive and a.hp <= 0 then
+      local b = biter[a.id]
+      if b and b.type_id ~= a.type_id then self:tally(b.type_id, "kills") end
+      self:kill(a, "bite")
+    end
   end
 
   -- 1c. Type-ID writes of the ants still alive.
@@ -429,20 +499,21 @@ function W:resolve()
     local a = act.a
     local it = a.int
     if it.eat then
-      local kind, p = target_of(self, a, it.eat)
-      if kind == 3 and in_contact(a, p, r) then
+      local kind, p = target_of(self, a, it.eat, "eat", 3)
+      if kind then
         local n = math.min(a.eat, p.cal, a.crop_max - a.crop)
+        self:note(a, n > 0 and "eat: done" or a.crop >= a.crop_max and "eat: the crop was full" or "eat: the patch was empty")
         if n > 0 then
           p.cal = p.cal - n
           a.crop = a.crop + n
-          self.acquired[a.type_id] = (self.acquired[a.type_id] or 0) + n
+          self:tally(a.type_id, "eaten", n)
           self:event("eat", a.id, p.id, n)
         end
       end
     end
     if it.feed then
-      local kind, t = target_of(self, a, it.feed[1])
-      if kind == 1 and in_contact(a, t, r) then
+      local kind, t = target_of(self, a, it.feed[1], "feed", 1)
+      if kind then
         local sent = math.min(it.feed[2], a.crop)
         local lossy = not t.is_queen
         local space = t.crop_max - t.crop
@@ -453,6 +524,7 @@ function W:resolve()
           sent = math.min(sent, space)
         end
         while sent > 0 and recv(sent) > space do sent = sent - 1 end
+        self:note(a, sent > 0 and "feed: done" or space <= 0 and "feed: the target was full" or "feed: nothing to give")
         if sent > 0 then
           a.crop = a.crop - sent
           t.crop = t.crop + recv(sent)
@@ -463,6 +535,7 @@ function W:resolve()
     if it.lay and a.is_queen then
       local g = it.lay.genome
       local cost = r.egg_base + r.egg_per_point * (g.brain + g.speed + g.strength + g.stamina + g.sense)
+      self:note(a, a.crop >= cost and "lay: done" or "lay: could not pay")
       if a.crop >= cost then
         a.crop = a.crop - cost
         local e = {
@@ -472,7 +545,8 @@ function W:resolve()
         self.next_egg = self.next_egg + 1
         self.eggs[#self.eggs + 1] = e
         self.egg_by_id[e.id] = e
-        self:event("lay", a.id, e.id, cost)
+        self:tally(a.type_id, "laid")
+        self:event("lay", a.id, e.id, cost, e.x, e.y, e.hatch)
       end
     end
   end
@@ -494,19 +568,27 @@ function W:resolve()
     end
   end
 
-  -- 4. Upkeep and starvation. An ant starved to 0 hp dies at once.
+  -- 4. Upkeep and starvation. An ant starved to 0 hp dies at once, and so does a worker of old age.
+  local times = self:upkeep_times()
+  local has_queen = {}
+  for i = 1, #ants do
+    if ants[i].alive and ants[i].is_queen then has_queen[ants[i].type_id] = true end
+  end
   for i = 1, #ants do
     local a = ants[i]
     if a.alive then
-      if a.crop >= a.upkeep and a.crop > 0 then
-        a.crop = a.crop - a.upkeep
+      local upkeep = a.upkeep * times
+      if a.type_id ~= 0 and not has_queen[a.type_id] then upkeep = upkeep * r.orphan_upkeep end
+      if a.crop >= upkeep and a.crop > 0 then
+        a.crop = a.crop - upkeep
       elseif a.crop > 0 then
         a.crop = 0
       else
         a.hp = a.hp - 1
-        if a.hp <= 0 then self:kill(a) end
+        if a.hp <= 0 then self:kill(a, "starve") end
       end
     end
+    if a.alive and not a.is_queen and tick - a.born >= r.lifespan then self:kill(a, "age") end
   end
 
   -- 5. Hatching.
@@ -518,7 +600,7 @@ function W:resolve()
       local a = self:new_ant(e.colony, e.x, e.y, false, { brain = g.brain, speed = g.speed, strength = g.strength, stamina = g.stamina, sense = g.sense })
       a.stamp = e.stamp
       self.spawned[#self.spawned + 1] = a
-      a.spawn_type = e.mother_type
+      self:tally(e.mother_type, "hatched")
       self:event("hatch", e.id, a.id)
     end
   end
@@ -563,7 +645,7 @@ function W:resolve()
   for i = 1, #self.food do
     local p = self.food[i]
     if p.alive then
-      if p.period > 0 and tick % p.period == 0 and p.cal < p.cap then p.cal = math.min(p.cap, p.cal + p.amount) end
+      if p.period > 0 and tick < r.winter and tick % p.period == 0 and p.cal < p.cap then p.cal = math.min(p.cap, p.cal + p.amount) end
       if p.cal == 0 and p.period == 0 then p.alive = false end
     end
   end
@@ -582,9 +664,11 @@ function W:resolve()
             a.since_kick = 0
             self.resets[#self.resets + 1] = a
             self:event("watchdog", a.id)
+            self:log(a, "engine: watchdog reset, no kick for " .. r.watchdog_turns .. " turns" .. (a.where and ", " .. a.where or ""))
           else
             self:event("watchdog_death", a.id)
-            self:kill(a)
+            self:log(a, "engine: watchdog fired and the ant could not pay for the reset" .. (a.where and ", " .. a.where or ""))
+            self:kill(a, "watchdog")
           end
         end
       end
@@ -595,7 +679,10 @@ function W:resolve()
   if tick == r.type_check_tick then
     for i = 1, #ants do
       local a = ants[i]
-      if a.alive and a.is_queen and a.type_id == 0 then self:kill(a) end
+      if a.alive and a.is_queen and a.type_id == 0 then
+        self:log(a, "engine: a Queen must have called set_type by now")
+        self:kill(a, "no_type")
+      end
     end
   end
 
@@ -629,27 +716,19 @@ function W:resolve()
   return self.result
 end
 
--- Per-type-ID stats for the tick just resolved: array of { type_id, alive, acquired, spawned },
--- ordered by type-ID.
-function W:stats()
-  local seen, order = {}, {}
-  local function row(t)
-    if not seen[t] then seen[t] = { t, 0, 0, 0 }; order[#order + 1] = t end
-    return seen[t]
+-- Per-colony totals for the result: the running score plus what is alive now.
+function W:final_score()
+  local out = {}
+  for i = 1, self.ncol do
+    local s, o = self.score[i], { alive = 0, held = 0 }
+    for _, k in ipairs { "eaten", "laid", "hatched", "kills", "eggs_killed", "bitten", "starved", "aged", "faults" } do o[k] = s[k] end
+    out[i] = o
   end
   for i = 1, #self.ants do
     local a = self.ants[i]
-    if a.alive then row(a.type_id)[2] = row(a.type_id)[2] + 1 end
+    local c = a.alive and self.col_of_type[a.type_id]
+    if c then out[c].alive = out[c].alive + 1; out[c].held = out[c].held + a.crop end
   end
-  for i = 1, #self.spawned do
-    local t = self.spawned[i].spawn_type
-    row(t)[4] = row(t)[4] + 1
-  end
-  -- Calories acquired: gather the type-IDs that ate (an ant may have died or changed type, still counted).
-  for t, v in pairs(self.acquired) do row(t)[3] = v end
-  table.sort(order)
-  local out = {}
-  for i = 1, #order do out[i] = seen[order[i]] end
   return out
 end
 

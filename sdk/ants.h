@@ -8,6 +8,11 @@
 #include <stdint.h>
 #include <stddef.h>
 
+#ifdef __cplusplus
+extern "C" {
+#define _Static_assert static_assert
+#endif
+
 typedef int32_t fx_t; /* 1.3.12 fixed point */
 #define ANTS_ONE 4096
 #define ANTS_CONTACT 256
@@ -31,6 +36,7 @@ enum {
     ANTS_SLOT_BITE = 12,
     ANTS_SLOT_LAY = 13,
     ANTS_SLOT_KICK = 14,
+    ANTS_SLOT_LOG = 15,
 };
 
 enum { ANTS_SEEN_ANT = 1, ANTS_SEEN_EGG = 2, ANTS_SEEN_FOOD = 3 };
@@ -137,4 +143,30 @@ static inline void ants_feed(int handle, uint32_t calories) { (void)ANTS_CALL2(A
 static inline void ants_bite(int handle) { (void)ANTS_CALL1(ANTS_SLOT_BITE, handle); }
 static inline int ants_lay(const ants_genome *g, const void *stamp) { return (int)ANTS_CALL2(ANTS_SLOT_LAY, g, stamp); }
 
+/* Small helpers, plain C with no engine call behind them. */
+
+/* Is something at (dx, dy) close enough to eat, feed or bite? */
+static inline int ants_near(int dx, int dy) {
+    if (dx < -ANTS_CONTACT || dx > ANTS_CONTACT || dy < -ANTS_CONTACT || dy > ANTS_CONTACT) return 0;
+    return dx * dx + dy * dy <= ANTS_CONTACT * ANTS_CONTACT;
+}
+
+/* A random number generator of the ant's own. Every ant boots from the same executable, so seed it with
+ * something that differs between ants, such as a serial number the Queen puts in the stamp. */
+void ants_srand(uint32_t seed);
+uint32_t ants_rand(void);
+int ants_rand_range(int lo, int hi); /* both ends included */
+
+/* Debugging. A line of up to 128 characters for your colony's log file (run-match.sh --log-dir). It
+ * changes nothing in the match and nobody else in the match can see it. Costs 50 cycles. */
+static inline void ants_log(const char *text, int len) { (void)ANTS_CALL2(ANTS_SLOT_LOG, text, len); }
+void ants_printf(const char *fmt, ...); /* %d %u %x %c %s only */
+
+/* Called on a CPU exception (unaligned access, division by zero, ...). The SDK's version logs it and
+ * idles until the watchdog reloads the ant; define your own to replace it. */
+void ants_on_exception(uint32_t cause, uint32_t epc, uint32_t badvaddr);
+
+#ifdef __cplusplus
+}
+#endif
 #endif

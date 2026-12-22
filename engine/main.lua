@@ -29,6 +29,7 @@ local function go()
   end
   return Match.run {
     seed = cfg.seed, colonies = colonies, vm = "redux", out = cfg.out, max_ticks = cfg.max_ticks,
+    log_dir = cfg.log_dir, swap = cfg.swap,
   }
 end
 
@@ -39,6 +40,7 @@ if not ok then
   PCSX.quit(1)
 else
   print(string.format("result outcome=%s colony=%d type_id=%d tick=%d reason=%s", res.outcome, res.colony,
-    res.type_id, res.tick, res.reason or ""))
+    res.type_id, res.tick, res.reason or "last_standing"))
+  if res.score then print("score " .. require("replay").score_json(res.score)) end
   PCSX.quit(0)
 end
