@@ -110,3 +110,12 @@ listed here or in RULES.md (see the fairness terms in README.md).
 
 - **The tick limit check runs after the end check**, so a decisive result on tick 20000 is a win,
   not a draw. (`engine/world.lua`: `resolve` step 9.)
+
+- **A fed Queen never starves (the one-calorie fast).** Feed, eat and lay resolve (step 3) before upkeep
+  (step 4), and an ant whose crop is positive but below its upkeep pays what it has and loses no hp; only an
+  *empty* crop costs hp. So an attendant that feeds the Queen even 1 calorie each tick, before upkeep runs,
+  keeps her crop positive and her hp full for ever, however high her upkeep (10, or 40 in deep winter). A
+  colony that hides a Queen behind one feeder and never fights outlasts anyone whose own Queen runs her store
+  dry. Repro: `tests/idle` dies at tick ~1400 with no feeder; `colonies/flint` keeps its Queen at hp 400 and
+  crop 1 for thousands of ticks. Whether this is a feature (outlasting is a real strategy) or a bug (upkeep
+  stops mattering) is a v0 balance question, not yet decided. (`engine/world.lua`: `resolve` steps 3 and 4.)
