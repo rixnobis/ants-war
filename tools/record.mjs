@@ -48,7 +48,7 @@ const proc = spawn(chromium, [
 // Chromium prints "DevTools listening on ws://..." to stderr; wait for it.
 const wsUrl = await new Promise((res, rej) => {
   let buf = "";
-  const t = setTimeout(() => rej(new Error("chromium did not start")), 20000);
+  const t = setTimeout(() => rej(new Error("chromium did not start")), 90000);
   proc.stderr.on("data", (d) => {
     buf += d;
     const m = buf.match(/ws:\/\/\S+/);
