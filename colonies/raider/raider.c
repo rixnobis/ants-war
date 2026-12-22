@@ -1,9 +1,10 @@
-/* Raider: a short economy, then soldiers.
+/* Raider: a short economy, a look around, then soldiers.
  *
- * The first broods are workers, as in the forager. After that every third egg is a soldier: fast, strong
- * and expensive. A soldier begs the Queen for a full crop, walks to where the other Queen started (the
- * start positions are evenly spaced around the centre, so with two colonies hers is the mirror image of
- * ours) and bites her until one of them is dead. A colony without a Queen lays no more eggs. */
+ * Nobody knows where the other nest is. Workers haul food as in the forager, and one that comes across a
+ * strange Queen remembers the place and shouts it to our Queen when it gets home. From then on every other
+ * egg is a soldier: fast, strong and expensive, with that place in its orders. A soldier begs the Queen for
+ * a full crop, walks there and bites the enemy Queen until one of them is dead. A colony without a Queen
+ * lays no more eggs, and its workers starve four times as fast. */
 #include "ants.h"
 
 enum { WORKER, SOLDIER };
@@ -11,6 +12,7 @@ enum { WORKER, SOLDIER };
 typedef struct {
     uint32_t type_id;
     int16_t home_x, home_y;
+    int16_t enemy_x, enemy_y;
     uint16_t serial;
     uint8_t role;
 } orders;
@@ -30,31 +32,49 @@ static int find(int n, int kind, int level) {
     return -1;
 }
 
-/* A hungry soldier's shout. It carries the type-ID, scrambled, so that nobody else is fed by mistake. */
-static uint32_t password(void) { return ORDERS->type_id * 2654435761u ^ 0x5241u; }
+/* What we shout to our Queen. The first word is the type-ID, scrambled, so that a stranger who does not
+ * know it can neither get fed nor send our soldiers somewhere else. */
+typedef struct {
+    uint32_t word;
+    int16_t x, y;
+} message;
+#define BEG 0x5241u
+#define FOUND 0x5143u
+static uint32_t word(uint32_t what) { return ORDERS->type_id * 2654435761u ^ what; }
 
 static void queen_turn(void) {
     static uint8_t stamp[1024] __attribute__((aligned(4)));
     static uint32_t serial, laid;
     static const ants_genome worker = {.brain = 2, .speed = 5, .strength = 3, .stamina = 1, .sense = 2};
     static const ants_genome soldier = {.brain = 1, .speed = 10, .strength = 9, .stamina = 7, .sense = 3};
-    int is_soldier = serial >= 12 && serial % 3 == 0;
+    static int enemy_known, enemy_x, enemy_y;
     int n = ants_listen(heard, 16), seen_n, i, j;
+    int is_soldier = enemy_known && serial >= 8 && serial % 2 == 0;
+
+    for (i = 0; i < n; i++) {
+        const message *m = (const message *)heard[i].data;
+        if (heard[i].length != sizeof *m || m->word != word(FOUND)) continue;
+        enemy_known = 1;
+        enemy_x = m->x;
+        enemy_y = m->y;
+    }
 
     if (me.store > (is_soldier ? 2200u : 1500u) && me.tick >= laid + 12) {
         orders *o = (orders *)stamp;
         o->type_id = ORDERS->type_id;
         o->home_x = me.x;
         o->home_y = me.y;
+        o->enemy_x = enemy_x;
+        o->enemy_y = enemy_y;
         o->serial = ++serial;
         o->role = is_soldier ? SOLDIER : WORKER;
         ants_lay(is_soldier ? &soldier : &worker, stamp);
         laid = me.tick;
     }
 
-    /* Feed whoever begs with the right password and stands where the shout came from. */
+    /* Feed whoever begs with the right word and stands where the shout came from. */
     for (i = 0; i < n; i++) {
-        if (heard[i].length != 4 || *(uint32_t *)heard[i].data != password()) continue;
+        if (heard[i].length != sizeof(message) || ((message *)heard[i].data)->word != word(BEG)) continue;
         seen_n = ants_sense(seen, 32);
         for (j = 0; j < seen_n; j++) {
             if (seen[j].kind == ANTS_SEEN_ANT && seen[j].dx == heard[i].dx && seen[j].dy == heard[i].dy &&
@@ -68,7 +88,14 @@ static void queen_turn(void) {
 
 static void worker_turn(int n) {
     static int hauling, food_known, food_x, food_y, target_known, target_x, target_y;
-    int i;
+    static int enemy_known, enemy_x, enemy_y;
+    int i = find(n, ANTS_SEEN_ANT, ANTS_LEVEL_QUEEN);
+
+    if (i >= 0 && !ants_near(me.x + seen[i].dx - ORDERS->home_x, me.y + seen[i].dy - ORDERS->home_y)) {
+        enemy_known = 1;
+        enemy_x = me.x + seen[i].dx;
+        enemy_y = me.y + seen[i].dy;
+    }
 
     if (me.crop + 50 >= me.crop_max) hauling = 1;
     if (me.crop <= 150) hauling = 0;
@@ -76,6 +103,10 @@ static void worker_turn(int n) {
         i = find(n, ANTS_SEEN_ANT, ANTS_LEVEL_QUEEN);
         if (i >= 0 && ants_near(seen[i].dx, seen[i].dy)) {
             if (me.crop > 150) ants_feed(i, me.crop - 150);
+            if (enemy_known) {
+                message m = {word(FOUND), (int16_t)enemy_x, (int16_t)enemy_y};
+                ants_shout(&m, sizeof m);
+            }
         } else {
             go(ORDERS->home_x, ORDERS->home_y);
         }
@@ -109,58 +140,44 @@ static void worker_turn(int n) {
 }
 
 static void soldier_turn(int n) {
-    static int marching, search_x, search_y, searching;
-    int goal_x = -ORDERS->home_x, goal_y = -ORDERS->home_y;
+    static int marching, waited, x, y;
     int near_home = ants_near(ORDERS->home_x - me.x, ORDERS->home_y - me.y);
     int i;
 
     if (!marching) {
         /* Beg until the crop holds enough for the trip, but do not wait for ever. */
-        static int waited;
-        uint32_t beg = password();
         if (me.crop >= 800 || ++waited > 60 || !near_home) {
             marching = 1;
+            x = ORDERS->enemy_x;
+            y = ORDERS->enemy_y;
         } else {
-            ants_shout(&beg, sizeof beg);
+            message m = {word(BEG), 0, 0};
+            ants_shout(&m, sizeof m);
             return;
         }
     }
 
     i = find(n, ANTS_SEEN_ANT, ANTS_LEVEL_QUEEN);
-    if (i >= 0) {
-        int hx = me.x + seen[i].dx - ORDERS->home_x, hy = me.y + seen[i].dy - ORDERS->home_y;
-        if (!ants_near(hx, hy)) {
-            if (ants_near(seen[i].dx, seen[i].dy)) ants_bite(i);
-            ants_move(seen[i].dx, seen[i].dy); /* stay on her if she walks */
-            return;
-        }
-    }
-    i = find(n, ANTS_SEEN_EGG, 0);
-    if (i >= 0 && !near_home && ants_near(seen[i].dx, seen[i].dy)) ants_bite(i);
-    i = find(n, ANTS_SEEN_FOOD, 0);
-    if (i >= 0 && me.crop < 400) {
-        if (ants_near(seen[i].dx, seen[i].dy)) {
-            ants_eat(i);
-        } else {
-            ants_move(seen[i].dx, seen[i].dy);
-        }
+    if (i >= 0 && !ants_near(me.x + seen[i].dx - ORDERS->home_x, me.y + seen[i].dy - ORDERS->home_y)) {
+        if (ants_near(seen[i].dx, seen[i].dy)) ants_bite(i);
+        ants_move(seen[i].dx, seen[i].dy); /* stay on her if she walks */
         return;
     }
-    if (!searching) {
-        if (!ants_near(goal_x - me.x, goal_y - me.y)) {
-            go(goal_x, goal_y);
-            return;
-        }
-        searching = 1; /* she moved away, or somebody was here before us */
-        search_x = goal_x;
-        search_y = goal_y;
+    i = find(n, ANTS_SEEN_FOOD, 0);
+    if (i >= 0 && me.crop < 400) {
+        if (ants_near(seen[i].dx, seen[i].dy)) ants_eat(i);
+        ants_move(seen[i].dx, seen[i].dy);
+        return;
     }
-    if (ants_near(search_x - me.x, search_y - me.y)) {
-        search_x = goal_x + ants_rand_range(-2 * ANTS_ONE, 2 * ANTS_ONE);
-        search_y = goal_y + ants_rand_range(-2 * ANTS_ONE, 2 * ANTS_ONE);
-        if (search_x < -32000 || search_x > 32000 || search_y < -32000 || search_y > 32000) search_x = search_y = 0;
+    if (ants_near(x - me.x, y - me.y)) {
+        /* She moved away, or is dead and there is a third colony. Look around, wider every time. */
+        static int r = ANTS_ONE;
+        x = ORDERS->enemy_x + ants_rand_range(-r, r);
+        y = ORDERS->enemy_y + ants_rand_range(-r, r);
+        if (x < -32000 || x > 32000 || y < -32000 || y > 32000) x = y = 0;
+        r += ANTS_ONE / 4;
     }
-    go(search_x, search_y);
+    go(x, y);
 }
 
 int main(void) {

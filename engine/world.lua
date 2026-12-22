@@ -56,7 +56,7 @@ W.polar = polar
 -- colonies: array of { name = ... }. Returns a world at tick 0 (the first tick is rules.tick_first).
 function W.new(rules, seed, colonies)
   local n = #colonies
-  assert(n >= 1 and rules.max_colonies_divisor % n == 0, "colony count must divide 360")
+  assert(n >= 1 and n <= rules.max_colonies, "too many colonies")
   local self = setmetatable({}, W)
   self.rules = rules
   self.prng = Prng.new(seed)
@@ -91,30 +91,50 @@ function W.new(rules, seed, colonies)
     self.notes[i] = {}
   end
 
-  -- Queens on the ring, evenly spaced, with a seeded phase.
-  local phase = self.prng:below(360)
-  local step = idiv(360, n)
-  for i = 1, n do
-    local x, y = polar(rules.queen_ring, phase + (i - 1) * step)
-    self:new_ant(i, x, y, true)
-  end
-
-  -- Food groups replicated by rotation, one copy per colony.
-  local f = rules.food
-  local function group(rich)
-    local r = f.radius_min + self.prng:below(f.radius_max - f.radius_min + 1)
-    local deg = self.prng:below(360)
-    for k = 0, n - 1 do
-      local x, y = polar(r, deg + k * step)
-      if rich then
-        self:new_food(x, y, f.rich_calories, 0, 0, 0)
-      else
-        self:new_food(x, y, f.lean_cap, f.lean_cap, f.lean_regrow_period, f.lean_regrow_amount)
-      end
+  -- Nests: anywhere in the middle of the map, but well apart. The distance asked for shrinks slowly, so
+  -- any number of colonies finds a place in the end.
+  local nests, apart, tries = {}, rules.nest_apart, 0
+  while #nests < n do
+    local side = 2 * rules.nest_range + 1
+    local x, y = self.prng:below(side) - rules.nest_range, self.prng:below(side) - rules.nest_range
+    local ok = true
+    for i = 1, #nests do
+      local dx, dy = nests[i][1] - x, nests[i][2] - y
+      if dx * dx + dy * dy < apart * apart then ok = false; break end
+    end
+    if ok then nests[#nests + 1] = { x, y } end
+    tries = tries + 1
+    if tries % 64 == 0 then
+      -- Start over: the ones already placed may be what leaves no room.
+      if #nests < n then nests, apart = {}, idiv(apart * 15, 16) end
     end
   end
-  for _ = 1, f.rich_groups do group(true) end
-  for _ = 1, f.lean_groups do group(false) end
+  for i = 1, n do self:new_ant(i, nests[i][1], nests[i][2], true) end
+
+  local f = rules.food
+  local function patch(rich, x, y)
+    x, y = clamp(x, rules.map_min, rules.map_max), clamp(y, rules.map_min, rules.map_max)
+    if rich then
+      self:new_food(x, y, f.rich_calories, 0, 0, 0)
+    else
+      self:new_food(x, y, f.lean_cap, f.lean_cap, f.lean_regrow_period, f.lean_regrow_amount)
+    end
+  end
+  local turn = {}
+  for i = 1, n do turn[i] = self.prng:below(360) end
+  for k = 1, f.home_rich + f.home_lean do
+    local r = f.home_min + self.prng:below(f.home_max - f.home_min + 1)
+    local deg = self.prng:below(360)
+    for i = 1, n do
+      local x, y = polar(r, deg + turn[i])
+      patch(k <= f.home_rich, nests[i][1] + x, nests[i][2] + y)
+    end
+  end
+  for k = 1, n * (f.wild_rich + f.wild_lean) do
+    local side = 2 * f.wild_range + 1
+    local x, y = self.prng:below(side) - f.wild_range, self.prng:below(side) - f.wild_range
+    patch(k <= n * f.wild_rich, x, y)
+  end
   return self
 end
 
@@ -154,7 +174,7 @@ function W:new_ant(colony, x, y, queen, pts)
   if queen then
     local q = r.queen
     a.level, a.pts = r.queen_level, q.points
-    a.cycles, a.speed, a.strength, a.bite, a.eat = q.cycles, q.speed, q.points.strength, 1 + q.strength, r.eat_base + r.eat_per * q.strength
+    a.cycles, a.speed, a.strength, a.bite, a.eat = q.cycles, q.speed, q.points.strength, q.bite, r.eat_base + r.eat_per * q.strength
     a.hp, a.hp_max, a.sense, a.upkeep = q.hp, q.hp, q.sense, q.upkeep
     a.crop, a.crop_max = q.start_store, q.crop_max
   else
@@ -367,6 +387,7 @@ function W:kill(a, cause)
   self:new_food(a.x, a.y, cal, 0, 0, 0)
   self:tally(a.type_id, CAUSE[cause] or "faults")
   self:event("death", a.id, a.x, a.y, cause)
+  if a.is_queen then self:log(a, "engine: the Queen died (" .. cause .. ")") end
 end
 
 -- What an action's handle points at, or nil when the action comes to nothing (noted for the log).
@@ -419,9 +440,11 @@ function W:resolve()
         self:note(a, "bite: done")
         a.crop = a.crop - r.cost_bite
         if kind == 1 then
-          dmg[t.id] = (dmg[t.id] or 0) + a.bite
+          local hurt = a.bite
+          if t.is_queen and not a.is_queen then hurt = idiv(hurt + r.queen_armour - 1, r.queen_armour) end
+          dmg[t.id] = (dmg[t.id] or 0) + hurt
           biter[t.id] = biter[t.id] or a
-          self:event("bite", a.id, t.id, a.bite)
+          self:event("bite", a.id, t.id, hurt)
         else
           egg_hit[t.id] = egg_hit[t.id] or a
           self:event("bite_egg", a.id, t.id)
@@ -547,10 +570,15 @@ function W:resolve()
 
   -- 4. Upkeep and starvation. An ant starved to 0 hp dies at once, and so does a worker of old age.
   local times = self:upkeep_times()
+  local has_queen = {}
+  for i = 1, #ants do
+    if ants[i].alive and ants[i].is_queen then has_queen[ants[i].type_id] = true end
+  end
   for i = 1, #ants do
     local a = ants[i]
     if a.alive then
       local upkeep = a.upkeep * times
+      if a.type_id ~= 0 and not has_queen[a.type_id] then upkeep = upkeep * r.orphan_upkeep end
       if a.crop >= upkeep and a.crop > 0 then
         a.crop = a.crop - upkeep
       elseif a.crop > 0 then

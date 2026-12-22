@@ -311,42 +311,64 @@ return function(T)
     T.eq(H.find_event(w, "violation")[3], 3)
   end)
 
-  T.test("food: placement has the Queens' rotational symmetry (2 and 3 colonies)", function()
-    for _, n in ipairs { 2, 3 } do
+  T.test("map: every nest has the same home patches at the same distances, turned its own way", function()
+    local f = Rules.food
+    for _, n in ipairs { 2, 3, 7 } do
       for _, seed in ipairs { "a", "b", "c" } do
         local w = H.world(n, seed, nil, true)
-        T.eq(#w.food, n * (Rules.food.rich_groups + Rules.food.lean_groups))
-        local tol = n == 2 and 0 or 2
-        local function dists(q)
-          local d = {}
-          for _, p in ipairs(w.food) do d[#d + 1] = math.sqrt((p.x - q.x) ^ 2 + (p.y - q.y) ^ 2) end
-          table.sort(d)
-          return d
-        end
-        local ref = dists(w.ants[1])
-        for c = 2, n do
-          local d = dists(w.ants[c])
-          for i = 1, #ref do
-            T.ok(math.abs(d[i] - ref[i]) <= tol, string.format("n=%d seed=%s colony %d food %d: %.2f vs %.2f", n, seed, c, i, d[i], ref[i]))
+        T.eq(#w.food, n * (f.home_rich + f.home_lean + f.wild_rich + f.wild_lean))
+        for k = 0, f.home_rich + f.home_lean - 1 do
+          local ref
+          for c = 1, n do
+            local q, p = w.ants[c], w.food[k * n + c]
+            local r = math.sqrt((p.x - q.x) ^ 2 + (p.y - q.y) ^ 2)
+            T.ok(r >= f.home_min - 2 and r <= f.home_max + 2, "home patch at " .. r)
+            T.ok(math.abs(r - (ref or r)) <= 3, string.format("n=%d seed=%s colony %d patch %d: %.1f vs %.1f", n, seed, c, k, r, ref or r))
+            T.eq(p.cal, w.food[k * n + 1].cal)
+            ref = ref or r
           end
-        end
-        -- queens sit on the ring, evenly spaced
-        for c = 1, n do
-          local q = w.ants[c]
-          local r = math.sqrt(q.x ^ 2 + q.y ^ 2)
-          T.ok(math.abs(r - Rules.queen_ring) <= 3, "queen radius " .. r)
-        end
-        if n == 2 then
-          T.eq(w.ants[1].x, -w.ants[2].x); T.eq(w.ants[1].y, -w.ants[2].y)
-          for i = 1, #w.food, 2 do
-            T.eq(w.food[i].x, -w.food[i + 1].x); T.eq(w.food[i].y, -w.food[i + 1].y)
-          end
-        end
-        for _, p in ipairs(w.food) do
-          T.ok(p.x >= Rules.map_min and p.x <= Rules.map_max and p.y >= Rules.map_min and p.y <= Rules.map_max)
         end
       end
     end
+  end)
+
+  T.test("map: nests are apart, inside the middle, and two of them are not mirror images", function()
+    local mirrored = 0
+    for s = 1, 40 do
+      local w = H.world(2, "nest" .. s, nil, true)
+      local a, b = w.ants[1], w.ants[2]
+      T.ok((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2 >= Rules.nest_apart ^ 2 * (15 / 16) ^ 4, "too close")
+      for _, q in ipairs { a, b } do T.ok(math.abs(q.x) <= Rules.nest_range and math.abs(q.y) <= Rules.nest_range) end
+      if math.abs(a.x + b.x) < 1024 and math.abs(a.y + b.y) < 1024 then mirrored = mirrored + 1 end
+      for _, p in ipairs(w.food) do T.ok(p.x >= Rules.map_min and p.x <= Rules.map_max and p.y >= Rules.map_min and p.y <= Rules.map_max) end
+    end
+    T.ok(mirrored <= 4, mirrored .. " of 40 maps are mirrored")
+  end)
+
+  T.test("bite: a Queen's armour divides a worker's bite, not another Queen's", function()
+    local w = H.world(2)
+    local q, m = w.ants[1], H.machine()
+    local a = H.worker(w, 2, q.x + 10, q.y, { strength = 8 }, 100)      -- bite 9
+    w:begin_tick(); sensed(w, a, m); H.slot(w, a, m, 12, 0); w:resolve()
+    T.eq(q.hp, Rules.queen.hp - 3, "9 / 4 rounded up")
+    w.ants[2].x, w.ants[2].y = q.x, q.y + 10
+    a.alive = false
+    w:begin_tick(); sensed(w, w.ants[2], m); H.slot(w, w.ants[2], m, 12, 0); w:resolve()
+    T.eq(q.hp, Rules.queen.hp - 3 - Rules.queen.bite)
+  end)
+
+  T.test("orphans: workers whose type-ID has no living Queen pay four times over", function()
+    local w = H.world(2)
+    local a = H.worker(w, 1, 5000, 5000, nil, 300)
+    local b = H.worker(w, 2, -5000, 5000, nil, 300)
+    w.ants[1].hp, w.ants[1].crop = 1, 0
+    w:begin_tick(); w:resolve()      -- the Queen starves here, after upkeep was settled for this tick
+    T.eq(a.crop, 299)
+    w:begin_tick(); w:resolve()
+    T.eq(a.crop, 299 - 4); T.eq(b.crop, 298)
+    a.type_id = w.type_ids[2]
+    w:begin_tick(); w:resolve()
+    T.eq(a.crop, 295 - 1, "adopted by a colony with a Queen")
   end)
 
   T.test("food: the seed changes the layout, the same seed repeats it", function()

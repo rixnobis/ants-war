@@ -12,7 +12,7 @@ OBJS := $(SRCS:.c=.o) sdklib.o sdkcrt0.o
 
 all: $(NAME).ps-exe
 
-%.o: %.c $(SDK_DIR)ants.h
+%.o: %.c $(SDK_DIR)ants.h Makefile
 	$(CC) $(CFLAGS) -c -o $@ $<
 
 sdklib.o: $(SDK_DIR)lib.c

@@ -85,15 +85,17 @@ depend on anything an ant chose.
 - The map is the square `[-8.0, +8.0)` in both axes, 1.3.12 fixed point, so exactly the range
   a GTE 16-bit vector holds. Ants are clamped at the edges. There are no obstacles in v0.
 - **Contact** is a distance of 0.0625 (256) or less. `eat`, `feed` and `bite` need contact.
-- **Food.** For each colony the seed places 8 rich patches (3000 calories, never regrow) and
-  12 lean ones (600, regrowing 1 calorie every 2 ticks up to 600), 1.0 to 6.0 from the
-  centre. Placement has the same rotational symmetry as the starting
-  Queens, so no colony starts nearer food.
+- **Food.** Each colony gets the same "home" patches around its own nest: 5 rich (3000 calories, never
+  regrow) and 7 lean (600, regrowing 1 every 2 ticks), at the same set of distances (0.75 to 3.0) for
+  every colony but turned by an angle of that colony's own, so the shape near each nest differs while the
+  supply is equal. On top of that the map gets wild patches anywhere, 3 rich and 5 lean per colony, which
+  favour nobody. A rich patch gone is gone; eat it before an enemy does.
+- **Nests.** Each colony's Queen starts at a seeded spot in the middle of the map (within 4.5 of the
+  centre), at least 7.0 from every other nest when they fit. There is no fixed geometry: you do not know
+  where an enemy is, and a raider has to find the other nest before it can march on it. Up to 16 colonies.
 - **Winter** starts at tick 6000. Nothing regrows any more, and every ant pays its upkeep
   twice over, three times from tick 7000, four times from tick 8000 and so on. It keeps two
   colonies that leave each other alone from stalling a match.
-- **Colonies.** Each colony starts as one Queen with 10000 calories, on a circle of radius 4.0 around the
-  centre, evenly spaced, with a seeded phase.
 
 ## Ants
 

@@ -26,7 +26,7 @@ check:
 	@test -f "$(NUGGET)/psyqo/soft-math.hh" || { \
 	  echo "nugget not found at $(NUGGET). Clone https://github.com/pcsx-redux/nugget and pass NUGGET=<path>." >&2; exit 1; }
 
-%.o: %.cpp $(SDK_DIR)ants.h
+%.o: %.cpp $(SDK_DIR)ants.h Makefile
 	$(CXX) $(CXXFLAGS) -c -o $@ $<
 
 psyqo-soft-math.o: $(NUGGET)/psyqo/src/soft-math.cpp

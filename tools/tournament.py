@@ -126,6 +126,7 @@ def main():
     ap.add_argument("--games", type=int, default=10, help="matches per pair, or in total with --all (default 10)")
     ap.add_argument("--seed", default="tournament", help="prefix of the match seeds")
     ap.add_argument("--all", action="store_true", help="every colony on one map instead of pairs")
+    ap.add_argument("--against", action="store_true", help="only the first colony against each of the others")
     ap.add_argument("--max-ticks", type=int)
     ap.add_argument("-j", type=int, default=max(1, (os.cpu_count() or 2) // 2), help="matches at a time")
     ap.add_argument("--timeout", type=float, default=1800, help="seconds before a match is given up as an error")
@@ -144,6 +145,8 @@ def main():
         sys.exit("give at least two colonies with different file names")
     jobs = []
     groups = [colonies] if args.all else list(itertools.combinations(colonies, 2))
+    if args.against and not args.all:
+        groups = [g for g in groups if g[0] == colonies[0]]
     for g in groups:
         for n in range(args.games):
             shift = n % len(g)

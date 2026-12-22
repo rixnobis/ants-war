@@ -13,8 +13,9 @@ R.map_min = -32768          -- [-8.0, +8.0)
 R.map_max = 32767
 R.contact = 256             -- 0.0625
 R.shout_radius = 4096       -- 1.0
-R.queen_ring = 16384        -- 4.0
-R.max_colonies_divisor = 360 -- colony count must divide this (angles are whole degrees)
+R.nest_range = 18432        -- nests lie within 4.5 of the centre on both axes
+R.nest_apart = 28672        -- and at least 7.0 from each other, or less when they do not fit
+R.max_colonies = 16
 
 -- Guest address space
 R.ram_size = 0x200000
@@ -33,12 +34,14 @@ R.queen_level = 4
 R.brain_base, R.brain_per = 2000, 1000
 R.speed_base, R.speed_per = 64, 12
 R.bite_base, R.bite_per = 1, 1
+R.queen_armour = 4            -- a worker's bite does this many times less damage to a Queen, rounded up
 R.crop_base, R.crop_per = 300, 150
 R.eat_base, R.eat_per = 20, 10
 R.hp_base, R.hp_per = 10, 5
 R.sense_base, R.sense_per = 1024, 256
 R.upkeep_base = 1
 R.upkeep_div = 16
+R.orphan_upkeep = 4           -- workers pay this many times over while no living Queen carries their type-ID
 R.lifespan = 2000             -- a worker this many ticks old dies; Queens do not age
 
 -- Winter: from this tick nothing regrows, and every upkeep is multiplied by 2, then by 3 after another
@@ -48,7 +51,7 @@ R.winter_step = 1000
 
 -- Queen (fixed stats). Self reports points: speed 8 is not 16 + 8k, so it reports 0.
 R.queen = {
-  cycles = 20000, speed = 16, strength = 5, hp = 400, sense = 2048, upkeep = 4,
+  cycles = 20000, speed = 16, strength = 5, bite = 16, hp = 400, sense = 2048, upkeep = 4,
   crop_max = 0xffffffff,
   points = { brain = 18, speed = 0, strength = 5, stamina = 30, sense = 4 },
   start_store = 10000,       -- chosen
@@ -80,11 +83,13 @@ R.pher_start, R.pher_decay, R.pher_cap = 255, 1, 4096
 R.watchdog_turns = 8
 R.watchdog_cost = 50
 
--- Food placement (chosen). Groups are replicated once per colony by rotation.
+-- Food placement (chosen). "home" patches lie around every nest at the same distances, turned by an angle
+-- of the colony's own; "wild" ones lie anywhere. All counts are per colony.
 R.food = {
-  rich_groups = 8, rich_calories = 3000,
-  lean_groups = 12, lean_cap = 600, lean_regrow_period = 2, lean_regrow_amount = 1,
-  radius_min = 4096, radius_max = 24576,
+  rich_calories = 3000,
+  lean_cap = 600, lean_regrow_period = 2, lean_regrow_amount = 1,
+  home_rich = 5, home_lean = 7, home_min = 3072, home_max = 12288,
+  wild_rich = 3, wild_lean = 5, wild_range = 30720,
 }
 
 -- Slot cycle cost: per call, and per entry written by sense, listen or smell.

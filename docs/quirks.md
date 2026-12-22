@@ -92,9 +92,18 @@ listed here or in RULES.md (see the fairness terms in README.md).
 
 - **The map edges are asymmetric by one unit.** The range is -32768 to 32767, so clamping at the
   edges is not mirror-symmetric. (`engine/rules.lua`: `map_min`, `map_max`.)
-- **Symmetry is within one unit.** Each rotated copy of a food group and each Queen position is
-  computed from a whole-degree sine table with its own rounding, so 3, 5 and 6 colony layouts are
-  symmetric to within one unit, not exactly. Colony counts must divide 360. (`engine/world.lua`: `polar`, `W.new`.)
+- **Nests are placed by rejection sampling** from the map's own PRNG: a random spot, kept if it is far
+  enough from the ones already placed, with the required distance shrinking every 64 tries so a crowded
+  map still fills. So nests are not mirror images and the colony count is not limited to divisors of 360,
+  up to 16. (`engine/world.lua`: `W.new`.)
+- **Home food distances are shared, angles are not.** Every colony's home patches sit at the same radii
+  (one random radius per patch index, shared) but each nest turns the whole set by its own random angle, so
+  the supply is equal and the layout differs. Wild patches are independent. (`engine/world.lua`: `W.new`.)
+- **A Queen is armoured against workers only.** A worker's bite is divided by `queen_armour` (rounded up)
+  against a Queen; a Queen biting a Queen is not reduced. (`engine/world.lua`: `resolve` step 1.)
+- **Orphan upkeep.** A living ant whose type-ID has no living Queen pays `orphan_upkeep` times its upkeep.
+  A Queen counts for the type-ID she currently carries, so a fed orphan (feeding is not colony-bound) is
+  spared only if its type-ID matches a live Queen. (`engine/world.lua`: `resolve` step 4.)
 
 ## End of match
 
