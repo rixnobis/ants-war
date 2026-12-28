@@ -1,0 +1,19 @@
+# compile_flags.txt is enough for the C colonies: they use no library, so clangd needs no MIPS
+# compiler. The ones with psyqo need nugget where sdk/psyqo.mk looks for it, and that compiler,
+# which clangd asks for its headers only when started with --query-driver, see .vscode/settings.json.
+If:
+  PathMatch: .*\.cpp
+CompileFlags:
+  Remove: [--target=*]
+  Add:
+    - -std=c++20
+    - -I../../nugget
+    - -I../../nugget/third_party/EASTL/include
+    - -I../../nugget/third_party/EABase/include/Common
+  Compiler: mipsel-none-elf-g++
+---
+# This one runs on the PC.
+If:
+  PathMatch: tests/prng_ref\.c
+CompileFlags:
+  Remove: [--target=*, -march=*, -mabi=*, -ffreestanding, -fno-builtin]
