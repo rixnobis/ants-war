@@ -35,6 +35,9 @@ Many matches and a table:
 A match runs without a display and as fast as the emulator goes. The same seed and executables give the
 same replay, byte for byte; `run-match.sh` prints its sha256.
 
+clangd works in a fresh clone: `compile_flags.txt` and `.clangd` have the flags. Only the guardian, in C++, needs more, see
+`.clangd`.
+
 The engine's own tests need only `luajit` (they run a mock CPU): `luajit tests/run.lua` and
 `sh tests/test_beacon_seed.sh`.
 

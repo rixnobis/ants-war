@@ -1,0 +1,6 @@
+--target=mipsel-none-elf
+-march=mips1
+-mabi=32
+-ffreestanding
+-fno-builtin
+-Isdk
